@@ -41,6 +41,14 @@ python tools\probe\drive.py init "<work>\setup\fakturama-data"
 ```
 The main window title then reads `Fakturama - <work>\setup\fakturama-data`. The database starts empty (no contacts, products, VATs or payment methods), which is what the bot's creation branches expect.
 
+### Currency: EUR
+A fresh data folder takes its currency from the Windows locale: on an English (UK) Windows it shows **£** (the preference `PREFERENCE_CURRENCY_LOCALE` is `en/GB`). Orders are in EUR, so before a real run:
+1. Back up the data folder (`docs/testing.md`).
+2. In Fakturama's Preferences, open the currency setting and pick a locale whose currency is **EUR** and whose decimal point is `.` (the bot types amounts like `250.00`).
+3. Restart Fakturama and open a New Order: Total shows `€0.00`.
+
+`python -m order_bot doctor` checks this (`currency` line) and every `run` stops before Fakturama is touched if the totals are not in €.
+
 ## 4. The bot
 ```powershell
 cd <work>\fakturama-order-bot

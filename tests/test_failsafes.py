@@ -56,6 +56,16 @@ def test_dry_run_runs_reads_and_skips_writes_and_everything_after(tmp_path):
     assert result.outcome is Outcome.OK and ran == ["read1"]
 
 
+def test_dry_run_evaluates_checks_of_write_steps(tmp_path):
+    acted = []
+    steps = [Step("done_already", lambda c: acted.append(1), check=lambda c: True),
+             Step("needs_work", lambda c: acted.append(2), check=lambda c: False),
+             Step("later", lambda c: acted.append(3), check=lambda c: True)]
+    ctx = {}
+    Runner(tmp_path, dry_run=True).run(steps, ctx)
+    assert acted == [] and ctx["_already_satisfied"] == ["done_already"]  # "later" is skipped, not checked
+
+
 def test_manual_review_file_has_expected_and_actual(tmp_path):
     def mismatch(ctx):
         raise ManualReview("read-back mismatch in Cust.Ref.", {"expected": "WEB-1", "actual": "WEB-"})

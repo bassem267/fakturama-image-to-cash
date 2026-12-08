@@ -48,14 +48,12 @@ Runtime ids (`AutomationId`) are window handles that change every run, so they a
 3. **Runtime-rectangle click** for elements with no pattern (the picker icons): the click point is the centre of the element's UIA bounding rectangle, read at that moment.
 4. **OCR restricted to a NatTable pane's UIA rectangle.** Needed to *read* selector rows (the exact-match and ambiguity rules in 2.3 and 3.3 compare visible Company, First Name, Name, ZIP, City or SKU) and to locate item-line cells. Row/cell positions come from OCR word boxes inside that rectangle; cell edits use keyboard navigation (Tab/arrows, type, Enter) after focusing the pane through UIA.
 
-There are **no hardcoded coordinates**: every click point is derived from a UIA rectangle at runtime, so window size, position and DPI don't matter. Item lines are verified through the named totals (Total, VAT, Total Gross), which are exposed with Value, plus OCR of the line's Price cell.
+There are **no hardcoded coordinates**: every click point comes from a UIA rectangle at runtime, so window size, position and DPI don't matter.
 
 **Waiting and stability.** No fixed sleeps. Waits poll for a condition: an editor tab with the expected title exists, a dialog appears or closes, or a result list keeps the same row count and content across two reads (this covers "wait for the list to stabilise").
 
-**Discovery first.** `uia_probe.py` dumps the full UIA tree (types, names, ids, patterns) of each screen the flow touches. The locator tables are written from those dumps; the table above is the result.
-
-## 4. The Order-first flow as a state machine
-Each step has a **precondition** (which window or tab is active), an **action**, and a **postcondition** that is read back from the UI. A failed postcondition stops the run with a screenshot and the step name.
+## 4. The Order-first flow as ensure-steps
+Each step is "ensure X": **check** whether X already holds (read from the UI), **act** only if not, then **verify** by reading back. A failed verify stops the run with a screenshot and the step name. Steps talk to a small `Driver` interface, implemented over UIA for the app and in memory for tests.
 
 | Stage | Key steps (brief §) | Verified by |
 |---|---|---|
@@ -69,7 +67,7 @@ Each step has a **precondition** (which window or tab is active), an **action**,
 
 **Exact-match rules are code, not judgement.** Strings are compared after trimming and Unicode normalisation. They are case-sensitive unless the brief says otherwise. A match "by similarity" is never accepted.
 
-**Idempotency.** Master data is always searched through the selector before it is created, so a re-run finds what a crashed run made. For documents, Cust.Ref. is the key: if Data › Documents already has an Order with it, the bot stops for manual review. The run log records the step reached, so a human can finish or delete a half-saved Order.
+**Idempotency.** Cust.Ref. is the key. A re-run finds the saved Order with it and resumes; steps already satisfied are skipped; master data is searched before it is created. Two Orders with one Cust.Ref. stop for review.
 
 ## 5. Verification, fail-safes and evidence
 - Every write is read back from the UI and compared after the UI's own formatting; a mismatch stops the run with expected vs actual.
@@ -78,7 +76,7 @@ Each step has a **precondition** (which window or tab is active), an **action**,
 - Kill switch: a `STOP` file in the run folder, or Ctrl+C, stops before the next step. `--dry-run` runs only the read-only steps; `--extract-only` never opens Fakturama; `--backup` copies the data folder first.
 - Any stop writes `manual_review.json`: step, reason, expected vs actual, screenshots.
 - The final check in Data › Documents compares the Order and Invoice rows with the source.
-- Each run writes `output/<timestamp>/`: the extracted `order.json`, the validation report, a step log, and a screenshot after each stage. The screenshots double as the annotated evidence the brief asks for.
+- Each run writes `runs/<run_id>/`: `order.json`, `run.jsonl` (per step: target, before, after, outcome, duration, screenshot; personal data masked), `summary.md`, and a screenshot after each step, which doubles as the evidence the brief asks for.
 
 ## 6. Tradeoffs and risks
 | Choice | Gain | Cost / risk |
@@ -89,14 +87,13 @@ Each step has a **precondition** (which window or tab is active), an **action**,
 | State machine with read-back | Clear failure point; resumable | More code than a linear script |
 | Python (`uiautomation`/`pywinauto`) | The role asks for strong Python; fast to write; good UIA bindings | Windows-only, which the app is anyway. C# with FlaUI has first-class UIA3 support and was the alternative; it would not change the NatTable problem |
 
-**Decisions on gaps in the brief** (logged in `docs/DECISIONS.md`):
-- **Different billing and delivery addresses.** Step 2.8 covers only the identical case. The Main address gets only the Invoice role, and a second address gets the Delivery role, with the delivery company line ("Northstar Office Warehouse") as its additional name. If the two are identical, one address takes both roles, as in 2.8. If an existing Debtor matches the billing data but has a different delivery address, the bot stops for manual review; it never edits master data.
-- **Customer ID.** Fakturama's proposed Customer ID is kept, as the brief says. The image's CUST-1007 is only written to the run log.
+**Decisions on gaps in the brief** (`docs/DECISIONS.md`): different billing and delivery addresses → the Main address takes the Invoice role and a second address the Delivery role (company line as additional name); an existing Debtor with a different delivery address → manual review, never edit master data. Fakturama's proposed Customer ID is kept; the image's CUST-1007 is only logged.
 
-## 7. What a 5-hour build covers first
-1. Extraction + validation on the sample (offline OCR and fixture, unit-tested).
-2. UIA probe dumps and locator tables.
-3. Open Order → select an existing Debtor and Product → save the Order → follow-up Invoice → mark paid → verify (the happy path, with master data pre-created once by hand).
-4. Then the creation branches: Debtor, Payment Method, VAT, Product.
+## 7. Built as a production bot
+1. **A wrong entry is worse than none.** Ambiguity, disagreeing readers or a failed read-back stop the run with `manual_review.json`; nothing is guessed.
+2. **Ensure-style, idempotent steps.** Re-running after a crash continues without duplicates (§4).
+3. **Expect the UI to change.** Every target lives in one locator map keyed by meaning; `doctor` checks version, foreground, dialogs, currency, date format and every locator before a run, and `run` fails fast on it.
+4. **Audit trail.** A run id, one log line per step with before/after values, personal data masked in logs (full values only in the run's extraction files), and `summary.md`.
+5. **Three test levels.** Unit (extraction, consensus, ensure-steps on an in-memory Fakturama), locator smoke (`doctor` on the live app), end-to-end on clean and pre-populated data folders with backup/restore.
 
-Anything not reached is listed in the README under "What's left".
+**Deliberately not built:** a job queue and workers across machines, metrics and alerting, a review UI for `manual_review.json`, locator maps versioned per Fakturama release.

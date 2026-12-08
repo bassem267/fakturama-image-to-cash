@@ -1,7 +1,7 @@
 import json
 
 from order_bot.flow.engine import ManualReview, Outcome, Runner, Step
-from order_bot.flow.stages import build_steps
+from order_bot.flow.ensure import build_steps
 
 
 def events(runner):
@@ -49,11 +49,39 @@ def test_manual_review_is_not_retried(tmp_path):
     assert result.reason == "2 Debtors match exactly" and calls == [1]
 
 
-def test_save_steps_never_retry(sample_order):
-    saves = [s for s in build_steps(sample_order) if s.name.startswith(("save_", "create_", "ensure_vat"))]
-    assert saves and all(s.retries == 0 for s in saves)
+def test_save_and_create_steps_never_retry(sample_order):
+    steps = {s.name: s for s in build_steps(sample_order)}
+    for name in ("ensure_order_saved", "ensure_invoice_saved", "ensure_invoice_linked", "ensure_debtor_selected",
+                 "ensure_product_1", "ensure_vat_19"):
+        assert steps[name].retries == 0, name
 
 
-def test_one_product_branch_per_item(sample_order):
+def test_one_product_and_line_per_item_and_one_vat_per_rate(sample_order):
     names = [s.name for s in build_steps(sample_order)]
-    assert names.count("select_product_1") == 1 and names.count("complete_line_2") == 1
+    assert names.count("ensure_product_1") == names.count("ensure_line_2") == 1
+    assert [n for n in names if n.startswith("ensure_vat_")] == ["ensure_vat_19"]
+
+
+def test_already_satisfied_step_does_nothing(tmp_path):
+    runner = Runner(tmp_path, retry_delay=0)
+    acted = []
+    result = runner.run([Step("x", lambda c: acted.append(1), check=lambda c: True, target="X")])
+    assert result.outcome is Outcome.OK and acted == [] and result.steps_done == []
+    line = [e for e in events(runner) if e["event"] == "step"][0]
+    assert line["outcome"] == "already_satisfied" and line["target"] == "X" and "duration_ms" in line
+
+
+def test_check_is_the_default_verify(tmp_path):
+    state = {"done": False}
+    step = Step("x", lambda c: state.update(done=True), check=lambda c: state["done"])
+    assert Runner(tmp_path).run([step]).steps_done == ["x"]
+    broken = Step("y", lambda c: None, check=lambda c: False, retries=0)
+    assert Runner(tmp_path / "2").run([broken]).outcome is Outcome.MANUAL_REVIEW
+
+
+def test_log_has_before_after_and_run_id(tmp_path):
+    state = {"v": "old"}
+    runner = Runner(tmp_path / "20261208-170000-abcd")
+    runner.run([Step("x", lambda c: state.update(v="new"), observe=lambda c: state["v"])])
+    line = [e for e in events(runner) if e["event"] == "step"][0]
+    assert (line["before"], line["after"], line["run_id"]) == ("old", "new", "20261208-170000-abcd")

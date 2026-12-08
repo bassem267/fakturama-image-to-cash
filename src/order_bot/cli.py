@@ -1,16 +1,21 @@
 """python -m order_bot extract IMAGE [--extractor ...]     → print the extracted, validated order (and its report)
 python -m order_bot run IMAGE [options]                   → extract, validate, then drive Fakturama
 python -m order_bot run --order-json FILE [options]       → use an order JSON instead of an image
+python -m order_bot doctor                                → is Fakturama ready? preflight + locator health check
 
 Extractors: auto (= consensus) | consensus | ocr | rapid | claude | fixture
   consensus: Windows OCR and RapidOCR compared field by field; Claude joins if ANTHROPIC_API_KEY is set.
 Run modes:
   --extract-only   extract and validate, don't touch Fakturama
-  --dry-run        also run Fakturama's read-only checks (preflight, duplicate check); no writes, no saves
-  (default)        the full flow, with a foreground/dialog guard, read-back of every write, and a
-                   kill switch: create a file named STOP in the run folder to stop before the next step
-Any stop writes <run folder>/manual_review.json and exits non-zero:
-  2 = extraction/validation needs review, 3 = the Fakturama flow stopped for review.
+  --dry-run        also run the preflight and Fakturama's read-only checks; no writes, no saves
+  --simulate       run the whole flow against an in-memory Fakturama (no app needed): shows the
+                   ensure-steps, the audit log and summary.md
+  (default)        preflight (doctor), then the full flow with a foreground/dialog guard, read-back of
+                   every write, and a kill switch: a file named STOP in the run folder stops it
+Every run writes runs/<run_id>/: run.jsonl (masked), summary.md, order.json, screenshots.
+Any stop writes manual_review.json and exits non-zero:
+  2 = extraction/validation needs review, 3 = the Fakturama flow stopped for review,
+  4 = preflight failed (Fakturama not ready; see `doctor`).
 """
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ from order_bot.models import Order
 
 EXIT_EXTRACTION_REVIEW = 2
 EXIT_FLOW_REVIEW = 3
+EXIT_PREFLIGHT = 4
 
 
 def _screenshot(path: Path) -> None:
@@ -78,18 +84,30 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return EXIT_EXTRACTION_REVIEW if issues else 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from order_bot.fakturama import doctor
+
+    checks = doctor.run_checks(locators=not args.no_locators)
+    print(doctor.report(checks))
+    return EXIT_PREFLIGHT if doctor.failed(checks) else 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
+    from order_bot.audit import Masker, write_summary
     from order_bot.extract import NeedsReview
     from order_bot.flow.engine import RunResult, Outcome, Runner, review_summary, write_manual_review
-    from order_bot.flow.stages import build_steps
+    from order_bot.flow.ensure import build_steps
 
     out_dir = Runner.new_run_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    def stop(reason: str, details: dict) -> int:
-        path = write_manual_review(out_dir, reason, "extract", "1.1-1.2", details)
-        print(review_summary(RunResult(Outcome.MANUAL_REVIEW, stopped_at="extract", reason=reason, review_path=path)))
-        return EXIT_EXTRACTION_REVIEW
+    def stop(reason: str, details: dict, step: str = "extract", brief: str = "1.1-1.2",
+             code: int = EXIT_EXTRACTION_REVIEW) -> int:
+        path = write_manual_review(out_dir, reason, step, brief, details)
+        result = RunResult(Outcome.MANUAL_REVIEW, stopped_at=step, reason=reason, review_path=path)
+        write_summary(out_dir, result)
+        print(review_summary(result))
+        return code
 
     try:
         extraction = _extract(args)
@@ -111,16 +129,31 @@ def cmd_run(args: argparse.Namespace) -> int:
               f"files in {out_dir}")
         return 0
 
-    guard = None
-    if not args.dry_run:
-        from order_bot.fakturama.safety import make_guard
+    if args.simulate:
+        from order_bot.flow.fake import FakeFakturama
 
-        guard = make_guard()
-    runner = Runner(out_dir, screenshot=_screenshot, guard=guard, dry_run=args.dry_run)
+        driver, guard, screenshot = FakeFakturama(), None, None
+    else:
+        from order_bot.fakturama import doctor
+        from order_bot.fakturama.driver import LiveDriver
+
+        checks = doctor.run_checks(locators=False)
+        (out_dir / "preflight.txt").write_text(doctor.report(checks), encoding="utf-8")
+        if doctor.failed(checks):
+            return stop("preflight failed: " + "; ".join(f"{c.name}: {c.detail}" for c in doctor.failed(checks)),
+                        {"checks": [c.__dict__ for c in checks]}, step="preflight", brief="-", code=EXIT_PREFLIGHT)
+        driver, screenshot = LiveDriver(), _screenshot
+        guard = None
+        if not args.dry_run:
+            from order_bot.fakturama.safety import make_guard
+
+            guard = make_guard()
+    runner = Runner(out_dir, screenshot=screenshot, guard=guard, dry_run=args.dry_run)
+    runner.masker = Masker(order)
     runner.log(event="extracted", extractor=extraction.extractor, external_ref=order.external_ref,
                items=len(order.items), source_customer_id=order.debtor.source_customer_id)  # D-005: logged only
 
-    if args.backup and not args.dry_run:
+    if args.backup and not args.dry_run and not args.simulate:
         from order_bot.fakturama.safety import backup_data_folder
 
         data_dir = Path(args.data_dir or os.environ.get("FAKTURAMA_DATA", ""))
@@ -129,13 +162,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         except OSError as e:
             return stop(f"backup of the Fakturama data folder failed: {e}", {"data_dir": str(data_dir)})
 
-    ctx = {"order": order, "skip_duplicate_check": args.skip_duplicate_check}
+    ctx = {"order": order, "driver": driver, "skip_duplicate_check": args.skip_duplicate_check}
     result = runner.run(build_steps(order), ctx)
+    summary = write_summary(out_dir, result, order, ctx, extraction.extractor, args.dry_run)
     if result.outcome is Outcome.MANUAL_REVIEW:
         print(review_summary(result))
         return EXIT_FLOW_REVIEW
-    mode = "Dry run" if args.dry_run else "Run"
-    print(f"{mode} finished: {len(result.steps_done)} steps done; log and screenshots in {out_dir}")
+    mode = "Dry run" if args.dry_run else ("Simulated run" if args.simulate else "Run")
+    print(f"{mode} finished: {len(result.steps_done)} steps done, "
+          f"{len(ctx.get('_already_satisfied', []))} already satisfied; summary: {summary}")
     return 0
 
 
@@ -150,10 +185,16 @@ def load_dotenv(path: Path = Path(".env")) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # '€', '£', '›' through a pipe on Windows (cp1252 otherwise)
+        if not stream.isatty() and (stream.encoding or "").lower() != "utf-8":
+            stream.reconfigure(encoding="utf-8")
     load_dotenv()
     parser = argparse.ArgumentParser(prog="order_bot", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
+    doc = sub.add_parser("doctor", help="check Fakturama is ready and every locator resolves")
+    doc.add_argument("--no-locators", action="store_true", help="skip the locator health check")
+    doc.set_defaults(fn=cmd_doctor)
     for name, fn in (("extract", cmd_extract), ("run", cmd_run)):
         p = sub.add_parser(name)
         p.add_argument("image", nargs="?", help="order image (PNG/JPEG)")
@@ -169,9 +210,11 @@ def main(argv: list[str] | None = None) -> int:
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--extract-only", action="store_true", help="extract and validate; don't touch Fakturama")
             mode.add_argument("--dry-run", action="store_true",
-                              help="also run Fakturama's read-only checks; no writes, no saves")
+                              help="also run the preflight and Fakturama's read-only checks; no writes, no saves")
+            mode.add_argument("--simulate", action="store_true",
+                              help="run the whole flow against an in-memory Fakturama (no app needed)")
             p.add_argument("--skip-duplicate-check", action="store_true",
-                           help="go on although the Cust.Ref. duplicate-Order check isn't built yet")
+                           help="assume no Order with this Cust.Ref. exists (the Data › Documents search isn't built yet)")
             p.add_argument("--backup", action="store_true", help="copy the Fakturama data folder into the run folder first")
             p.add_argument("--data-dir", help="Fakturama data folder for --backup (default: FAKTURAMA_DATA)")
     args = parser.parse_args(argv)

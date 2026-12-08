@@ -6,20 +6,27 @@ A Python bot that reads an order image and enters it into the Fakturama 2.2.1 de
 | Path | Purpose |
 |---|---|
 | `src/order_bot/models.py` | Typed order (pydantic): Order, Debtor, Address, Payment, LineItem. Money is `Decimal`, half-up to cents |
-| `src/order_bot/extract/__init__.py` | Picks the extractor: `ocr`, `claude`, `fixture` or `auto` |
+| `src/order_bot/extract/__init__.py` | Picks the extractor: `consensus` (default), `ocr`, `rapid`, `claude`, `fixture` |
+| `src/order_bot/extract/consensus.py`, `gates.py` | Field-by-field vote of the readers, format gates |
 | `src/order_bot/extract/ocr_extract.py` | Image → order with Windows OCR: values found under their printed labels, items table split by its own rule lines, cells re-read alone |
 | `src/order_bot/extract/llm.py` | Image → `RawOrder` (strings exactly as printed) with Claude vision structured output, then `normalize` → `Order` |
 | `src/order_bot/extract/validate.py` | Line nets, net/VAT/gross totals, payment-date rule. Any issue = manual review |
+| `src/order_bot/fakturama/locators.py` | **The locator map**: every UI target by semantic name and strategy; fix UI changes here |
+| `src/order_bot/fakturama/doctor.py` | `doctor` / preflight: version, foreground, dialogs, DPI, currency, date format, every locator |
+| `src/order_bot/fakturama/driver.py` | The `Driver` over the live app (UIA + OCR); unbuilt parts stop cleanly for review |
+| `src/order_bot/fakturama/safety.py` | Read-back, totals and currency check, guard, data-folder backup |
 | `src/order_bot/fakturama/locator.py` | Tiered UIA locator: `by_name`, `by_label`, `nth_image_after_label`, `rect_click`, `grid_rect`, `wait_until`, `find_window` |
 | `src/order_bot/fakturama/ocr.py` | Windows OCR (`Windows.Media.Ocr`): `ocr_image`, `ocr_region(image, rect)` for a UIA rectangle, `WindowsOcr.read(screen_rect)` |
-| `src/order_bot/flow/engine.py` | Step engine: precondition → action → verify, retries, `manual_review` stop, JSON-lines log + a screenshot per step |
-| `src/order_bot/flow/stages.py` | The brief's stages 1–5 as steps |
-| `src/order_bot/cli.py` | `python -m order_bot extract …` / `run …` |
+| `src/order_bot/flow/engine.py` | Step engine: check → act → verify (ensure-steps), retries, kill switch, guard, dry run, `manual_review` stop, audit log + a screenshot per step |
+| `src/order_bot/flow/ensure.py` | The brief's stages 1–5 as ensure-steps over the `Driver` interface (`flow/driver.py`) |
+| `src/order_bot/flow/fake.py` | In-memory Fakturama for tests and `run --simulate` |
+| `src/order_bot/audit.py` | Run id, PII masking, `summary.md` |
+| `src/order_bot/cli.py` | `python -m order_bot extract …` / `run …` / `doctor` |
 | `samples/` | The sample order image and its hand-verified extraction (`00-sample-order.expected.json`), the ground truth for tests |
 | `memory/status.md` | Where things are, decisions, what's next: read this first on a new device |
 | `docs/setup-windows.md` | How Fakturama 2.2.1 and the bot were installed, step by step |
 | `tools/probe/`, `docs/probe/` | UIA probe scripts and their dumps and screenshots of Fakturama |
-| `tests/` | pytest: validation, normalisation, OCR extraction, locator tree logic, engine |
+| `tests/` | pytest, three levels (`docs/testing.md`): unit always; `--live` locator smoke; `--e2e` end to end |
 
 ## Setup (Windows, Python 3.13)
 ```powershell
@@ -35,6 +42,8 @@ Fakturama 2.2.1 must be running with its main window open. Model: `claude-opus-5
 ```powershell
 python -m pytest                                                     # tests (the Windows OCR test skips on other OSes)
 python -m order_bot extract samples\00-sample-order-image.png --report report.json  # image → validated JSON + per-field report
+python -m order_bot doctor                                                 # is Fakturama ready? every locator OK?
+python -m order_bot run samples\00-sample-order-image.png --simulate       # whole flow on an in-memory Fakturama
 python -m order_bot run samples\00-sample-order-image.png --extract-only   # extract + validate, don't touch Fakturama
 python -m order_bot run samples\00-sample-order-image.png --dry-run        # + Fakturama's read-only checks, no writes
 python -m order_bot run samples\00-sample-order-image.png --backup         # full flow, data folder copied first
@@ -67,7 +76,11 @@ python -m order_bot run samples\00-sample-order-image.png --backup         # ful
 | Totals check | Before Save: VAT and Total (Net when shown) within 0.01 and in the order's currency. Fakturama on the dev PC shows £: set its currency to EUR |
 | Timeouts, retries | Per-step timeout and bounded retries; saves are never retried |
 
-Any stop writes `output/<timestamp>/manual_review.json` (step, reason, expected vs actual, screenshots) and exits **2** (extraction or validation needs review) or **3** (the Fakturama flow stopped). The run folder is `output/` (the brief says `runs/`; same content).
+Any stop writes `runs/<run_id>/manual_review.json` (step, reason, expected vs actual, screenshots) and exits **2** (extraction or validation needs review), **3** (the Fakturama flow stopped) or **4** (preflight failed: run `doctor`).
+
+**Ensure-steps and re-runs.** Each step checks whether its target already holds and acts only if not, so re-running the same image after a crash resumes the saved Order (found by its Cust.Ref.) and creates nothing twice; skipped steps are logged as `already_satisfied`.
+
+**Before a real run:** Fakturama must show amounts in **EUR**. A fresh install on an English (UK) Windows shows £; `doctor` reports it and the steps are in `docs/setup-windows.md`.
 
 Example (`extract`, no key set; fields shortened with `...`):
 ```text
@@ -85,7 +98,7 @@ extractor: ocr
 }
 ```
 `extract` exits 2 if a field needs review or validation finds an issue (printed as `VALIDATION: ...`).
-Each `run` writes `output/<timestamp>/`: `order.json`, `run.jsonl` (one event per step and attempt) and a screenshot after every step. A step that can't be verified stops the run with `manual_review` and the reason.
+Each `run` writes `runs/<run_id>/`: `order.json` and `extraction.json` (full values), `run.jsonl` (one line per step: target, before, after, outcome, duration, screenshot; e-mail, phone and street masked), `summary.md`, `preflight.txt` and a screenshot after every step.
 
 ## Status
 | Part | State |

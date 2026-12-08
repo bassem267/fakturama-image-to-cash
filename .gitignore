@@ -27,6 +27,7 @@ setup/
 logs/
 screenshots/
 output/
+runs/
 
 # OS / editor
 .DS_Store
