@@ -52,4 +52,9 @@ def validate(order: Order) -> list[Issue]:
     if order.payment.status == "PAID" and order.payment.paid_on is None:
         issues.append(Issue("payment", "status is PAID but no payment date was extracted"))
 
+    if order.payment.paid_on is not None and order.payment.paid_on < order.order_date:
+        issues.append(Issue(
+            "payment_date", f"payment date {order.payment.paid_on} is before the order date {order.order_date}"
+        ))
+
     return issues

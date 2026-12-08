@@ -10,13 +10,17 @@ fixed pixel position.
   as "10%" are often lost or merged in a whole-page read; a cell that comes back empty alone (a
   lone digit) falls back to the whole-page read.
 
+`read_fields` is lenient: it returns every field it could read (raw text, with the engine's
+confidence where it has one) plus a list of problems, so the consensus extractor can compare two
+engines field by field. `extract` is strict: any problem raises.
+
 The OCR text then goes through the same normalisation (`order_bot.extract.llm.normalize`) and the
 same arithmetic validation as the Claude extractor.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
@@ -54,15 +58,23 @@ def _overlaps(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2]
 
 
+def key(text: str) -> str:
+    """Compare labels ignoring spacing and punctuation: engines differ ('ORDERDATE', 'Line.net')."""
+    return re.sub(r"[^A-Z0-9]", "", re.sub(r"\(.*?\)", "", text).upper())
+
+
+LABEL_KEYS = {key(t) for t in LABELS.values()} | {key(t) for t in SECTION_TITLES}
+
+
 def find_label(lines: list[Line], label: str) -> Line | None:
-    hits = [ln for ln in lines if ln.text.strip() == label]
+    hits = [ln for ln in lines if key(ln.text) == key(label)]
     if len(hits) > 1:
         raise ExtractionError(f"label {label!r} appears {len(hits)} times")
     return hits[0] if hits else None
 
 
 def is_label(line: Line) -> bool:
-    return line.text in LABELS.values() or line.text in SECTION_TITLES
+    return key(line.text) in LABEL_KEYS
 
 
 def lines_below(lines: list[Line], label: Line, max_gap_factor: float = 2.5) -> list[Line]:
@@ -85,15 +97,22 @@ def value_below(lines: list[Line], label: Line) -> str | None:
     return below[0].text if below else None
 
 
-def address_below(lines: list[Line], label: Line) -> RawAddress:
-    block = [ln.text for ln in lines_below(lines, label)]
+def address_lines(lines: list[Line], label: Line) -> dict[str, Line]:
+    """name_line, street, zip, city, country from the 4-line block under an address label."""
+    block = lines_below(lines, label)
     if len(block) != 4:
-        raise ExtractionError(f"{label.text}: expected 4 lines (name, street, ZIP city, country), got {block}")
+        raise ExtractionError(
+            f"{label.text}: expected 4 lines (name, street, ZIP city, country), got {[b.text for b in block]}")
     name, street, zip_city, country = block
-    m = re.fullmatch(r"(\d{4,5})\s+(.+)", zip_city)
+    m = re.fullmatch(r"(\d{4,5})\s*(.+)", zip_city.text)
     if not m:
-        raise ExtractionError(f"{label.text}: can't split ZIP and city in {zip_city!r}")
-    return RawAddress(name_line=name, street=street, zip=m[1], city=m[2], country=country)
+        raise ExtractionError(f"{label.text}: can't split ZIP and city in {zip_city.text!r}")
+    part = lambda text: Line((zip_city.words[0].__class__(text, zip_city.box),), zip_city.conf)  # noqa: E731
+    return {"name_line": name, "street": street, "zip": part(m[1]), "city": part(m[2]), "country": country}
+
+
+def address_below(lines: list[Line], label: Line) -> RawAddress:
+    return RawAddress(**{k: v.text for k, v in address_lines(lines, label).items()})
 
 
 def parse_percent(text: str) -> str:
@@ -140,32 +159,49 @@ def table_columns(gray: Image.Image, header: list[Line], body_top: int, body_bot
     for left, right in zip(rules, rules[1:]):
         words = [ln for ln in header if left < (ln.box[0] + ln.box[2]) / 2 < right]
         text = " ".join(ln.text for ln in sorted(words, key=lambda ln: ln.box[1]))
-        for title, field in COLUMNS.items():
-            if text == title or text.startswith(title + " ("):  # "Unit net (EUR)"
-                columns.append(Column(field, left, right))
+        for title, name in COLUMNS.items():
+            if key(text) == key(title):  # "Unit net (EUR)" → UNITNET
+                columns.append(Column(name, left, right))
     missing = set(COLUMNS.values()) - {c.field for c in columns}
     if missing:
         raise ExtractionError(f"items table: columns not found: {sorted(missing)}")
     return columns
 
 
-def read_cell(gray: Image.Image, box: Box) -> str:
-    """Re-read one cell alone, enlarged 3× on a white margin."""
+@dataclass(frozen=True)
+class Value:
+    text: str
+    conf: float | None = None  # None: the engine gives no confidence
+
+
+@dataclass
+class Reading:
+    """What one OCR engine read: flat field paths ('billing.zip', 'items.0.sku') → raw text."""
+    engine: str
+    fields: dict[str, Value] = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)
+
+
+def _enlarge(gray: Image.Image, box: Box) -> Image.Image:
     cell = gray.crop(box)
-    big = ImageOps.expand(cell.resize((cell.width * 3, cell.height * 3), Image.LANCZOS), border=40, fill=255)
-    return " ".join(ln.text for ln in ocr_image(big)).strip()
+    return ImageOps.expand(cell.resize((cell.width * 3, cell.height * 3), Image.LANCZOS), border=40, fill=255)
 
 
-def fix_identifier(gray: Image.Image, box: Box, text: str) -> str:
+def read_cell(gray: Image.Image, box: Box, engine: str = "windows") -> Value:
+    """Re-read one cell alone, enlarged 3× on a white margin."""
+    lines = ocr_image(_enlarge(gray, box), engine)
+    confs = [ln.conf for ln in lines if ln.conf is not None]
+    return Value(" ".join(ln.text for ln in lines).strip(), min(confs) if confs else None)
+
+
+def fix_identifier(gray: Image.Image, box: Box, text: str, engine: str = "windows") -> str:
     """Second read for identifier segments that contain letters OCR confuses with digits
     ('CHR-ERG-OI' for 'CHR-ERG-01'). Each such segment after a dash is re-read from a crop that
     starts one character before its dash; if that read gives the digit form, it wins."""
     segments = text.split("-")
     if len(segments) < 2:
         return text
-    cell = gray.crop(box)
-    words = ocr_image(ImageOps.expand(cell.resize((cell.width * 3, cell.height * 3), Image.LANCZOS),
-                                      border=40, fill=255))
+    words = ocr_image(_enlarge(gray, box), engine)
     if not words:
         return text
     l, _, r, _ = words[0].box
@@ -174,16 +210,17 @@ def fix_identifier(gray: Image.Image, box: Box, text: str) -> str:
     for i, seg in enumerate(segments):
         if i and seg.translate(CONFUSABLE) != seg:
             x0 = box[0] + max(0, int((l / 3 - 40 / 3) + (start - 2) * char_w))
-            reread = read_cell(gray, (x0, box[1], box[2], box[3])).split("-")[-1]
+            reread = read_cell(gray, (x0, box[1], box[2], box[3]), engine).text.split("-")[-1]
             if reread == seg.translate(CONFUSABLE):
                 segments[i] = reread
         start += len(seg) + 1
     return "-".join(segments)
 
 
-def read_items(image: Image.Image, lines: list[Line], totals_top: int) -> list[RawItem]:
+def read_items(image: Image.Image, lines: list[Line], totals_top: int, engine: str = "windows") -> list[dict[str, Value]]:
+    """One dict per item row: column name → cell value (raw text)."""
     gray = image.convert("L")
-    sku_header = next((ln for ln in lines if ln.text == "SKU"), None)
+    sku_header = find_label(lines, "SKU")
     if sku_header is None:
         raise ExtractionError("items table: header 'SKU' not found")
     band = (sku_header.box[1] + sku_header.box[3]) / 2
@@ -206,58 +243,117 @@ def read_items(image: Image.Image, lines: list[Line], totals_top: int) -> list[R
     items = []
     for row in rows:
         top, bottom = min(ln.box[1] for ln in row) - 10, max(ln.box[3] for ln in row) + 10
-        cells = {}
+        cells: dict[str, Value] = {}
         for col in columns:
             box = (col.left + 3, top, col.right - 3, bottom)
-            # Lone characters ("2") often come back empty when read alone; then use the page read.
-            text = read_cell(gray, box) or " ".join(
-                w.text for ln in row for w in ln.words if box[0] <= (w.box[0] + w.box[2]) / 2 <= box[2])
-            cells[col.field] = fix_identifier(gray, box, text) if col.field == "sku" else text
-        try:
-            items.append(RawItem(
-                sku=cells["sku"], description=cells["description"], quantity=cells["quantity"],
-                unit=cells["unit"] or None, unit_net=cells["unit_net"],
-                discount=parse_percent(cells["discount"]) + "%", vat=parse_percent(cells["vat"]) + "%",
-                line_net=cells["line_net"],
-            ))
-        except ExtractionError as e:
-            raise ExtractionError(f"item row {len(items) + 1} {cells}: {e}") from e
+            value = read_cell(gray, box, engine)
+            if not value.text:  # lone characters ("2") often come back empty when read alone
+                page = [ln for ln in row if box[0] <= (ln.box[0] + ln.box[2]) / 2 <= box[2]]
+                value = Value(" ".join(ln.text for ln in page), min((ln.conf for ln in page if ln.conf is not None),
+                                                                     default=None))
+            if col.field == "sku" and value.text:
+                value = Value(fix_identifier(gray, box, value.text, engine), value.conf)
+            cells[col.field] = value
+        items.append(cells)
     return items
 
 
 # --- whole document ----------------------------------------------------------------------------
 
-def extract_raw(image_path: Path) -> RawOrder:
+SINGLE = ("external_reference", "order_date", "customer_id", "currency", "company", "customer_alias",
+          "contact_name", "email", "phone", "payment_method", "paid_status", "payment_date",
+          "net_total", "vat_total", "gross_total")
+
+
+def read_fields(image_path: Path, engine: str = "windows") -> Reading:
+    """Lenient read: every field this engine could find, plus the problems it hit."""
     image = Image.open(image_path)
-    lines = ocr_image(image)
-    labels = {key: find_label(lines, text) for key, text in LABELS.items()}
-    missing = [LABELS[k] for k, v in labels.items() if v is None and k not in OPTIONAL]
-    if missing:
-        raise ExtractionError(f"labels not found: {missing}")
+    lines = ocr_image(image, engine)
+    reading = Reading(engine)
+    labels = {}
+    for name, text in LABELS.items():
+        try:
+            labels[name] = find_label(lines, text)
+        except ExtractionError as e:
+            reading.problems.append(str(e))
+            labels[name] = None
+        if labels[name] is None and name not in OPTIONAL:
+            reading.problems.append(f"label {text!r} not found")
 
-    def value(key: str) -> str | None:
-        label = labels[key]
-        if label is None:
-            return None
-        text = value_below(lines, label)
-        if text is None and key not in OPTIONAL:
-            raise ExtractionError(f"no value under {label.text!r}")
-        return text
+    for name in SINGLE:
+        if labels[name] is None:
+            continue
+        below = lines_below(lines, labels[name])
+        if below:
+            reading.fields[name] = Value(below[0].text, below[0].conf)
+        elif name not in OPTIONAL:
+            reading.problems.append(f"no value under {LABELS[name]!r}")
 
-    totals_top = min(labels[k].box[1] for k in ("net_total", "vat_total", "gross_total"))
+    for name in ("billing", "delivery"):
+        if labels[name] is None:
+            continue
+        try:
+            for part, ln in address_lines(lines, labels[name]).items():
+                reading.fields[f"{name}.{part}"] = Value(ln.text, ln.conf)
+        except ExtractionError as e:
+            reading.problems.append(str(e))
+
+    totals = [labels[k] for k in ("net_total", "vat_total", "gross_total") if labels[k] is not None]
+    try:
+        if not totals:
+            raise ExtractionError("totals labels not found, so the items table has no lower bound")
+        for n, cells in enumerate(read_items(image, lines, min(t.box[1] for t in totals), engine)):
+            for col, value in cells.items():
+                if value.text:
+                    reading.fields[f"items.{n}.{col}"] = value
+    except ExtractionError as e:
+        reading.problems.append(str(e))
+    return reading
+
+
+def item_count(fields: dict[str, object]) -> int:
+    idx = [int(k.split(".")[1]) for k in fields if k.startswith("items.")]
+    return max(idx) + 1 if idx else 0
+
+
+def to_raw_order(fields: dict[str, str]) -> RawOrder:
+    """Flat field texts → RawOrder. Raises ExtractionError if a required field is missing."""
+    def get(name: str, required: bool = True) -> str | None:
+        value = fields.get(name)
+        if required and not value:
+            raise ExtractionError(f"missing field {name}")
+        return value or None
+
+    def address(prefix: str) -> RawAddress:
+        return RawAddress(**{p: get(f"{prefix}.{p}") for p in ("name_line", "street", "zip", "city", "country")})
+
+    items = []
+    for n in range(item_count(fields)):
+        g = lambda c, req=True: get(f"items.{n}.{c}", req)  # noqa: E731
+        items.append(RawItem(sku=g("sku"), description=g("description"), quantity=g("quantity"),
+                             unit=g("unit", False), unit_net=g("unit_net"),
+                             discount=parse_percent(g("discount")) + "%", vat=parse_percent(g("vat")) + "%",
+                             line_net=g("line_net")))
+    if not items:
+        raise ExtractionError("no item rows")
     return RawOrder(
-        external_reference=value("external_reference"), order_date=value("order_date"),
-        customer_id=value("customer_id"), currency=value("currency"), company=value("company"),
-        customer_alias=value("customer_alias"), contact_name=value("contact_name"),
-        email=value("email"), phone=value("phone"),
-        billing_address=address_below(lines, labels["billing"]),
-        delivery_address=address_below(lines, labels["delivery"]),
-        payment_method=value("payment_method"), paid_status=value("paid_status"),
-        payment_date=value("payment_date"),
-        items=read_items(image, lines, totals_top),
-        net_total=value("net_total"), vat_total=value("vat_total"), gross_total=value("gross_total"),
+        external_reference=get("external_reference"), order_date=get("order_date"),
+        customer_id=get("customer_id", False), currency=get("currency", False), company=get("company"),
+        customer_alias=get("customer_alias", False), contact_name=get("contact_name"),
+        email=get("email", False), phone=get("phone", False),
+        billing_address=address("billing"), delivery_address=address("delivery"),
+        payment_method=get("payment_method"), paid_status=get("paid_status"),
+        payment_date=get("payment_date", False), items=items,
+        net_total=get("net_total"), vat_total=get("vat_total"), gross_total=get("gross_total"),
     )
 
 
-def extract(image_path: Path) -> Order:
-    return normalize(extract_raw(image_path))
+def extract_raw(image_path: Path, engine: str = "windows") -> RawOrder:
+    reading = read_fields(image_path, engine)
+    if reading.problems:
+        raise ExtractionError(f"{engine} OCR: " + "; ".join(reading.problems))
+    return to_raw_order({k: v.text for k, v in reading.fields.items()})
+
+
+def extract(image_path: Path, engine: str = "windows") -> Order:
+    return normalize(extract_raw(image_path, engine))

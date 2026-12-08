@@ -1,10 +1,21 @@
-"""A small step engine: precondition → action → verify, with retries, a JSON-lines log and a
-screenshot after every step. A step that can't be verified never lets the next one start.
+"""A small step engine with fail-safes: precondition → action → verify, bounded retries, a
+JSON-lines log and a screenshot after every step. A step that can't be verified never lets the
+next one start.
+
+Fail-safes checked around every step:
+  kill switch     a file named STOP in the run folder (or Ctrl+C) stops the run before the next step
+  guard           e.g. Fakturama must be the foreground window and show no unexpected dialog
+  timeout         an attempt that overruns `Step.timeout` counts as failed (waits inside actions are
+                  bounded too, through `locator.wait_until`)
+  retries         bounded; steps that save use retries=0
+  dry run         read-only steps run until the first step that writes; that step and all later
+                  ones are skipped
 
 Outcomes:
   ok             verify passed
   retry          verify failed or a transient error; the action runs again (up to `retries` extra times)
-  manual_review  a ManualReview was raised (ambiguity, conflict) or retries ran out; the run stops
+  manual_review  a ManualReview was raised, a fail-safe tripped, or retries ran out: the run stops and
+                 writes manual_review.json
 """
 from __future__ import annotations
 
@@ -21,11 +32,17 @@ from typing import Any
 class Outcome(StrEnum):
     OK = "ok"
     RETRY = "retry"
+    SKIPPED = "skipped"
     MANUAL_REVIEW = "manual_review"
 
 
 class ManualReview(Exception):
-    """Raise from any action or check to stop the run for a human, with the reason."""
+    """Raise from any action or check to stop the run for a human. `details` lands in manual_review.json
+    (e.g. expected vs actual values, both readers' values)."""
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.details = details or {}
 
 
 Ctx = dict[str, Any]
@@ -39,6 +56,9 @@ class Step:
     precondition: Callable[[Ctx], bool] = lambda ctx: True
     retries: int = 1
     brief_ref: str = ""  # the brief's step numbers, e.g. "1.3-1.7"
+    timeout: float = 60.0
+    writes: bool = True  # False: only reads the UI, so it also runs in a dry run
+    expect_dialogs: tuple[str, ...] = ()  # dialog titles the guard allows during this step
 
 
 @dataclass
@@ -47,6 +67,32 @@ class RunResult:
     steps_done: list[str] = field(default_factory=list)
     stopped_at: str | None = None
     reason: str | None = None
+    review_path: Path | None = None
+
+
+STOP_FILE = "STOP"
+
+
+def write_manual_review(out_dir: Path, reason: str, step: str | None = None, brief_ref: str = "",
+                        details: dict | None = None, screenshots: list[str] | None = None) -> Path:
+    """The one file a human reads when a run stops: why, where, expected vs actual, evidence."""
+    path = out_dir / "manual_review.json"
+    path.write_text(json.dumps({
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "step": step,
+        "brief": brief_ref,
+        "reason": reason,
+        "details": details or {},
+        "screenshots": screenshots or [],
+        "log": "run.jsonl",
+    }, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def review_summary(result: RunResult) -> str:
+    where = f" at step '{result.stopped_at}'" if result.stopped_at else ""
+    return (f"STOPPED FOR MANUAL REVIEW{where}: {result.reason}. Nothing after this step was done. "
+            f"Details, expected vs actual values and screenshots are in {result.review_path}.")
 
 
 class Runner:
@@ -55,63 +101,104 @@ class Runner:
         out_dir: Path,
         screenshot: Callable[[Path], None] | None = None,
         retry_delay: float = 0.5,
+        guard: Callable[[Step], str | None] | None = None,
+        dry_run: bool = False,
     ):
         self.out_dir = out_dir
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = out_dir / "run.jsonl"
         self.screenshot = screenshot
         self.retry_delay = retry_delay
+        self.guard = guard
+        self.dry_run = dry_run
+        self.shots: list[str] = []
 
     @staticmethod
     def new_run_dir(base: Path = Path("output")) -> Path:
         return base / datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    @property
+    def stop_requested(self) -> bool:
+        return (self.out_dir / STOP_FILE).exists()
 
     def log(self, **event: Any) -> None:
         event = {"ts": datetime.now().isoformat(timespec="milliseconds"), **event}
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(event, default=str, ensure_ascii=False) + "\n")
 
-    def _shot(self, index: int, step: Step) -> str | None:
+    def _shot(self, label: str) -> str | None:
         if not self.screenshot:
             return None
-        path = self.out_dir / f"{index:02d}-{step.name}.png"
+        path = self.out_dir / f"{len(self.shots) + 1:02d}-{label}.png"
         try:
             self.screenshot(path)
+            self.shots.append(path.name)
             return path.name
         except Exception as e:  # a failed screenshot is logged, never fatal
-            self.log(event="screenshot_failed", step=step.name, error=repr(e))
+            self.log(event="screenshot_failed", step=label, error=repr(e))
             return None
+
+    def _stop(self, result: RunResult, step: Step | None, reason: str, details: dict | None = None) -> RunResult:
+        shot = self._shot(f"{step.name if step else 'run'}-STOPPED")
+        result.outcome, result.reason = Outcome.MANUAL_REVIEW, reason
+        result.stopped_at = step.name if step else None
+        result.review_path = write_manual_review(self.out_dir, reason, result.stopped_at,
+                                                 step.brief_ref if step else "", details,
+                                                 [s for s in [shot] if s] or self.shots[-1:])
+        self.log(event="manual_review", step=result.stopped_at, reason=reason, details=details)
+        return result
 
     def run(self, steps: list[Step], ctx: Ctx | None = None) -> RunResult:
         ctx = {} if ctx is None else ctx
         result = RunResult(Outcome.OK)
-        for index, step in enumerate(steps, start=1):
-            outcome, reason = self._run_step(step, ctx)
-            self.log(event="step", step=step.name, brief=step.brief_ref, outcome=outcome,
-                     reason=reason, screenshot=self._shot(index, step))
-            if outcome is not Outcome.OK:
-                return RunResult(Outcome.MANUAL_REVIEW, result.steps_done, step.name, reason)
-            result.steps_done.append(step.name)
-        self.log(event="run_done", steps=len(result.steps_done))
+        skipped_write = False
+        try:
+            for step in steps:
+                if self.stop_requested:
+                    return self._stop(result, step, f"kill switch: {STOP_FILE} file found in {self.out_dir}")
+                if self.dry_run and (step.writes or skipped_write):
+                    skipped_write = True  # later steps depend on writes that didn't happen
+                    self.log(event="step", step=step.name, brief=step.brief_ref, outcome=Outcome.SKIPPED,
+                             reason="dry run: step writes to Fakturama, or depends on one that does")
+                    continue
+                if self.guard:
+                    unsafe = self.guard(step)
+                    if unsafe:
+                        return self._stop(result, step, f"guard: {unsafe}")
+                outcome, reason, details = self._run_step(step, ctx)
+                self.log(event="step", step=step.name, brief=step.brief_ref, outcome=outcome,
+                         reason=reason, screenshot=self._shot(step.name) if outcome is Outcome.OK else None)
+                if outcome is not Outcome.OK:
+                    return self._stop(result, step, reason or "step failed", details)
+                result.steps_done.append(step.name)
+        except KeyboardInterrupt:
+            return self._stop(result, None, "kill switch: interrupted with Ctrl+C")
+        self.log(event="run_done", steps=len(result.steps_done), dry_run=self.dry_run)
         return result
 
-    def _run_step(self, step: Step, ctx: Ctx) -> tuple[Outcome, str | None]:
+    def _run_step(self, step: Step, ctx: Ctx) -> tuple[Outcome, str | None, dict | None]:
         if not step.precondition(ctx):
-            return Outcome.MANUAL_REVIEW, "precondition not met"
+            return Outcome.MANUAL_REVIEW, "precondition not met", None
         reason: str | None = None
         for attempt in range(1 + step.retries):
+            started = time.monotonic()
             try:
                 step.action(ctx)
-                if step.verify(ctx):
-                    return Outcome.OK, None
-                reason = "verify failed"
+                elapsed = time.monotonic() - started
+                if elapsed > step.timeout:
+                    reason = f"timed out: took {elapsed:.1f}s, limit {step.timeout:.0f}s"
+                elif step.verify(ctx):
+                    return Outcome.OK, None, None
+                else:
+                    reason = "verify failed"
             except ManualReview as e:
-                return Outcome.MANUAL_REVIEW, str(e)
+                return Outcome.MANUAL_REVIEW, str(e), e.details
             except NotImplementedError as e:
-                return Outcome.MANUAL_REVIEW, f"not implemented: {e}"
+                return Outcome.MANUAL_REVIEW, f"not implemented: {e}", None
             except Exception as e:  # transient UI errors: retry, then give up to a human
                 reason = f"{type(e).__name__}: {e}"
             self.log(event="attempt_failed", step=step.name, attempt=attempt + 1,
                      outcome=Outcome.RETRY, reason=reason)
-            time.sleep(self.retry_delay)
-        return Outcome.MANUAL_REVIEW, f"gave up after {1 + step.retries} attempts: {reason}"
+            if attempt < step.retries:
+                time.sleep(self.retry_delay)
+        return Outcome.MANUAL_REVIEW, f"gave up after {1 + step.retries} attempts: {reason}", None

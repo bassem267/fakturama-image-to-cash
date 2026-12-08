@@ -74,10 +74,7 @@ def test_group_rows():
 
 def test_fixture_path_and_auto(monkeypatch):
     assert fixture_path(IMAGE).name == "00-sample-order.expected.json"
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert resolve("auto") == "ocr"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    assert resolve("auto") == "claude"
+    assert resolve("auto") == "consensus"  # Claude, when configured, joins the consensus as a vote
 
 
 def _windows_ocr_available() -> bool:
@@ -109,3 +106,22 @@ def test_windows_ocr_reads_the_sample_exactly(sample_order):
     wrong = {k: (flat(got).get(k), v) for k, v in flat(want).items() if flat(got).get(k) != v}
     assert wrong == {}, f"fields OCR got wrong (got, want): {wrong}"
     assert validate(order) == []
+
+
+def _rapid_available() -> bool:
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not (_windows_ocr_available() and _rapid_available()), reason="needs both OCR engines")
+def test_consensus_of_both_engines_on_the_sample(sample_order):
+    from order_bot.extract import extract_full
+
+    x = extract_full(IMAGE, "consensus")
+    assert x.order == sample_order
+    statuses = {f["status"] for f in x.report["fields"].values()}
+    assert statuses <= {"agree", "single_source", "resolved_by_format", "resolved_by_arithmetic"}

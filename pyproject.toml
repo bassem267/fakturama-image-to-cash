@@ -19,6 +19,8 @@ dependencies = [
     "winrt-Windows.Foundation>=3.2; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections>=3.2; sys_platform == 'win32'",
     "winrt-Windows.Globalization>=3.2; sys_platform == 'win32'",
+    # Second, independent OCR engine (PaddleOCR models on ONNX Runtime, CPU, Apache-2.0)
+    "rapidocr-onnxruntime>=1.2",
 ]
 
 [project.optional-dependencies]

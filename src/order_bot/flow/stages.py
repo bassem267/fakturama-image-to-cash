@@ -2,6 +2,8 @@
 NotImplementedError, which the engine turns into a clean manual-review stop at that step.
 
 Steps that click Save run with retries=0: the brief says each editor is saved exactly once.
+Every field write goes through `safety.write_and_verify` (read-back); read-only steps are marked
+writes=False so they also run in a dry run.
 """
 from __future__ import annotations
 
@@ -22,6 +24,22 @@ def _todo(what: str):
 
 # --- stage 1: open the Order ------------------------------------------------------------------
 
+def preflight(ctx: Ctx) -> None:
+    """Read-only: Fakturama is open and the controls the flow starts with are where the probe found them."""
+    win = L.main_window(timeout=5)
+    for name in (NEW_ORDER_BUTTON, SAVE_BUTTON):
+        L.by_name(win, "ButtonControl", name)
+    ctx["win"] = win
+
+
+def check_no_duplicate(ctx: Ctx) -> None:
+    """D-008: an Order with this Cust.Ref. must not exist yet (Data › Documents)."""
+    if ctx.get("skip_duplicate_check"):
+        return
+    raise NotImplementedError("searching Data › Documents for the Cust.Ref. is not built yet; "
+                              "pass --skip-duplicate-check to go on knowingly")
+
+
 def open_new_order(ctx: Ctx) -> None:
     win = L.main_window()
     L.invoke(L.by_name(win, "ButtonControl", NEW_ORDER_BUTTON))
@@ -36,8 +54,10 @@ def order_number_proposed(ctx: Ctx) -> bool:
 
 
 def set_cust_ref(ctx: Ctx) -> None:
+    from order_bot.fakturama.safety import write_and_verify
+
     order: Order = ctx["order"]
-    L.set_value(L.by_name(ctx["win"], "EditControl", "Cust.Ref."), order.external_ref)
+    write_and_verify(L.by_name(ctx["win"], "EditControl", "Cust.Ref."), order.external_ref, "Cust.Ref.")
 
 
 def cust_ref_set(ctx: Ctx) -> bool:
@@ -46,6 +66,8 @@ def cust_ref_set(ctx: Ctx) -> bool:
 
 def stage1(order: Order) -> list[Step]:
     return [
+        Step("preflight", preflight, writes=False, retries=0, brief_ref="-"),
+        Step("check_no_duplicate_order", check_no_duplicate, writes=False, retries=0, brief_ref="D-008"),
         Step("open_new_order", open_new_order, order_number_proposed, brief_ref="1.3-1.4"),
         Step("set_date", _todo("Date field: type the date in Fakturama's display format and read it back"),
              brief_ref="1.5"),
@@ -87,10 +109,15 @@ def stage3(order: Order) -> list[Step]:
 
 # --- stage 4: save the Order, follow-up Invoice -------------------------------------------------
 
+def check_order_totals(ctx: Ctx) -> None:
+    from order_bot.fakturama.safety import check_totals
+
+    check_totals(ctx["win"], ctx["order"])  # raises ManualReview with expected vs shown
+
+
 def stage4(order: Order) -> list[Step]:
     return [
-        Step("check_order_totals", _todo("named Edits Total/VAT/Total Gross equal the source totals"),
-             brief_ref="4.1-4.3"),
+        Step("check_order_totals", check_order_totals, writes=False, retries=0, brief_ref="4.1-4.3"),
         Step("save_order", _todo("Invoke Save once"), retries=0, brief_ref="4.4"),
         Step("verify_order_row", _todo("Data › Documents: one Order row with No., Date, Cust.Ref., open, Total"),
              brief_ref="4.5"),

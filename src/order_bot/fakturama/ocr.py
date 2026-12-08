@@ -1,4 +1,9 @@
-"""OCR with the built-in Windows OCR engine (Windows.Media.Ocr): free, offline, no API key.
+"""Two free, offline OCR engines behind one interface (no API key):
+
+- "windows": the OCR built into Windows 10/11 (Windows.Media.Ocr); gives no confidence;
+- "rapid":   RapidOCR (PaddleOCR models on ONNX Runtime, CPU); gives a confidence per line.
+
+The consensus extractor runs both and compares them field by field.
 
 Two uses:
 - reading a whole order image (`ocr_image`), for the offline extractor in `extract/ocr_extract.py`;
@@ -36,6 +41,7 @@ class Word:
 @dataclass(frozen=True)
 class Line:
     words: tuple[Word, ...]
+    conf: float | None = None  # engine confidence 0..1, when the engine gives one
 
     @property
     def text(self) -> str:
@@ -87,9 +93,36 @@ async def _recognize(image: Image.Image) -> list[Line]:
     return lines
 
 
-def ocr_image(image: Image.Image | Path | str) -> list[Line]:
+_rapid = None
+
+
+def _recognize_rapid(image: Image.Image) -> list[Line]:
+    """RapidOCR returns one box per text line; each becomes a Line with one Word."""
+    global _rapid
+    import numpy as np
+    from rapidocr_onnxruntime import RapidOCR
+
+    if _rapid is None:
+        _rapid = RapidOCR()
+    result, _ = _rapid(np.asarray(image.convert("RGB")))
+    lines = []
+    for points, text, conf in result or []:
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        box = (round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys)))
+        lines.append(Line((Word(text.strip(), box),), float(conf)))
+    return lines
+
+
+ENGINES = ("windows", "rapid")
+
+
+def ocr_image(image: Image.Image | Path | str, engine: str = "windows") -> list[Line]:
     """OCR a whole image. Boxes are in the original image's pixel coordinates."""
     img = Image.open(image) if isinstance(image, (str, Path)) else image
+    if engine == "rapid":
+        return _recognize_rapid(img)
+    if engine != "windows":
+        raise ValueError(f"unknown OCR engine {engine!r}; choose from {ENGINES}")
     scale = 2 if max(img.size) < UPSCALE_BELOW else 1
     if scale > 1:
         img = img.resize((img.width * scale, img.height * scale), Image.LANCZOS)
@@ -99,13 +132,28 @@ def ocr_image(image: Image.Image | Path | str) -> list[Line]:
     return [Line(tuple(Word(w.text, tuple(v // scale for v in w.box)) for w in ln.words)) for ln in lines]
 
 
-def ocr_region(image: Image.Image, rect: Box) -> list[Line]:
+def engine_available(engine: str) -> bool:
+    try:
+        if engine == "windows":
+            from winrt.windows.media.ocr import OcrEngine as WinOcr
+
+            return WinOcr.try_create_from_user_profile_languages() is not None
+        if engine == "rapid":
+            import rapidocr_onnxruntime  # noqa: F401
+
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def ocr_region(image: Image.Image, rect: Box, engine: str = "windows") -> list[Line]:
     """OCR only `rect` of `image` (e.g. a NatTable pane's UIA rectangle); boxes come back in
     `image` coordinates, so a screen capture gives screen coordinates."""
     left, top = rect[0], rect[1]
-    lines = ocr_image(image.crop(rect))
+    lines = ocr_image(image.crop(rect), engine)
     return [Line(tuple(Word(w.text, (w.box[0] + left, w.box[1] + top, w.box[2] + left, w.box[3] + top))
-                       for w in ln.words)) for ln in lines]
+                       for w in ln.words), ln.conf) for ln in lines]
 
 
 class WindowsOcr:

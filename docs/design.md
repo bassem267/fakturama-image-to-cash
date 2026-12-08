@@ -16,14 +16,15 @@ Extraction and validation finish before Fakturama is touched, so a bad read neve
 ## 2. Image extraction
 Every extractor fills the same typed (pydantic) model: order date and external reference; company, contact, alias, e-mail, phone; billing and delivery address; payment method, paid status, payment date; per item SKU, description, quantity, unit, unit net, discount %, VAT %, line net; net, VAT and gross totals. Values are captured as printed; normalisation happens in code (dates to ISO, amounts to `Decimal`, "10%" to 10).
 
-Three interchangeable extractors (`--extractor`):
-- **OCR, the free default.** The built-in Windows OCR engine (no key, no cost, offline). Each value is found relative to the OCR box of its printed label (the nearest line below whose x-range overlaps), so no pixel positions are stored. The items table is split by its own vertical rule lines, each column named by its header, and every cell is re-read alone at 3× scale: a whole-page read lost or garbled 3 of the 16 item cells on the sample (`CHR-ERG-OI`, two missing percentages). SKU segments containing letters OCR confuses with digits get a second read; a '%' read as "0/0" or "96" is accepted only in a percent column. On the sample all 42 fields match the hand-verified fixture.
+Interchangeable extractors (`--extractor`); the default, **consensus**, runs two independent free OCR engines and compares them field by field:
+- **Windows OCR.** The built-in Windows OCR engine (no key, no cost, offline). Each value is found relative to the OCR box of its printed label (the nearest line below whose x-range overlaps), so no pixel positions are stored. The items table is split by its own vertical rule lines, each column named by its header, and every cell is re-read alone at 3× scale (a whole-page read garbled 3 of 16 item cells); confusable SKU letters get a second read. On the sample all 42 fields match the hand-verified fixture.
+- **RapidOCR**, a second, independent engine (PaddleOCR models on ONNX Runtime, CPU, free), read with the same anchors. On the sample the two agree on 39 fields; 2 quantities are read only by Windows OCR and accepted by their format gate and the arithmetic.
 - **Claude vision, optional plug-in.** Same schema through structured output; used when `ANTHROPIC_API_KEY` is set. Handles unseen layouts, photos and scans far better than label anchoring, at the cost of an API call and non-determinism.
-- **Fixture, ground truth.** The hand-verified extraction stored next to the image. Tests compare the OCR output with it field by field, and it lets the whole pipeline run with no OCR or LLM.
+- **Fixture, ground truth.** The hand-verified extraction next to the image; tests compare against it, and it runs the pipeline with no OCR or LLM.
 
 **Validation (deterministic, for every extractor).** Each line `qty × unit net × (1 − disc/100) = line net`; lines sum to the net total; VAT by rate sums to the VAT total; net + VAT = gross; dates parse; a payment date is present when PAID; the payment method is one of the three the brief maps. Sample: 2 × 250.00 × 0.90 = 450.00; 3 × 40.00 = 120.00; net 570.00; VAT 108.30; gross 678.30. Any failure stops the run for manual review before Fakturama opens.
 
-*Tradeoff:* the arithmetic catches most misreads of numbers, but not of text (a wrong SKU or name). With both extractors available, the next step is to cross-check them: a disagreement on any identifier means manual review.
+**Consensus rules.** Per field: readers agree → accepted; they differ → the one value that passes the field's format gate (SKU pattern, ISO country, zip, date, money), else the majority of 3+ readers, else the one combination that makes the order's arithmetic add up. An unresolved critical field (reference, SKU, quantity, price, VAT, totals, company, payment) or a required field nobody read stops the run before Fakturama opens, with every reader's value in the report. Claude joins as an extra vote when a key is set. This closes the gap the arithmetic leaves: a misread SKU or name. A local vision model (Ollama) was considered as another vote and rejected: reviewers can't be expected to run a 6 GB GPU model.
 
 ## 3. Control discovery (grounding)
 Fakturama is an Eclipse RCP / SWT Java application. SWT wraps native Win32 controls, so most of them appear in the Windows UIA tree. (Java Access Bridge does not apply: SWT is not Swing.)
@@ -70,17 +71,20 @@ Each step has a **precondition** (which window or tab is active), an **action**,
 
 **Idempotency.** Master data is always searched through the selector before it is created, so a re-run finds what a crashed run made. For documents, Cust.Ref. is the key: if Data › Documents already has an Order with it, the bot stops for manual review. The run log records the step reached, so a human can finish or delete a half-saved Order.
 
-## 5. Verification and evidence
-- Every postcondition is read back from the UI, not assumed from what was typed.
+## 5. Verification, fail-safes and evidence
+- Every write is read back from the UI and compared after the UI's own formatting; a mismatch stops the run with expected vs actual.
+- Before Save, Fakturama's VAT and Total (and Net, when shown) must equal the source within 0.01 and be in the order's currency. The probe found Fakturama showing £ (en-GB locale), so the currency must be set to EUR first; the check catches it.
+- Before every step a guard checks Fakturama is the foreground window with no unexpected dialog. Each step has a timeout and bounded retries; saves are never retried.
+- Kill switch: a `STOP` file in the run folder, or Ctrl+C, stops before the next step. `--dry-run` runs only the read-only steps; `--extract-only` never opens Fakturama; `--backup` copies the data folder first.
+- Any stop writes `manual_review.json`: step, reason, expected vs actual, screenshots.
 - The final check in Data › Documents compares the Order and Invoice rows with the source.
 - Each run writes `output/<timestamp>/`: the extracted `order.json`, the validation report, a step log, and a screenshot after each stage. The screenshots double as the annotated evidence the brief asks for.
-- *Optional, test-only oracle:* a read-only query of Fakturama's embedded database (HSQLDB, in its data folder) after a run can double-check persisted values. It never drives the flow: the brief asks for verification through the app.
 
 ## 6. Tradeoffs and risks
 | Choice | Gain | Cost / risk |
 |---|---|---|
 | UIA-first, OCR only to read | Robust to window size, position, DPI and theme | NatTable grids are opaque to UIA (confirmed), so selector rows and item cells need OCR + keyboard |
-| Free OCR by default, Claude optional, arithmetic always | Runs with no key or cost; errors are caught before the UI | Label anchoring is tied to labelled layouts; Claude needs a key |
+| Two free OCR engines in consensus, Claude as an optional vote, arithmetic always | Runs with no key or cost; misreads of text and numbers are caught before the UI | Label anchoring is tied to labelled layouts; ~25 s per image on CPU |
 | Stop on ambiguity | Never corrupts master data | More manual stops on messy real data |
 | State machine with read-back | Clear failure point; resumable | More code than a linear script |
 | Python (`uiautomation`/`pywinauto`) | The role asks for strong Python; fast to write; good UIA bindings | Windows-only, which the app is anyway. C# with FlaUI has first-class UIA3 support and was the alternative; it would not change the NatTable problem |
