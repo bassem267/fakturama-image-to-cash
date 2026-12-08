@@ -42,6 +42,15 @@ def _documents(ctx: Ctx) -> list:
         raise
 
 
+def same_no(a: str | None, b: str | None) -> bool:
+    """Document numbers are equal up to the letters OCR swaps with digits (O/0, I/1): a number read
+    from the Documents list (OCR) is compared with one read from the editor (UIA)."""
+    if a is None or b is None:
+        return a is b
+    fold = str.maketrans("OIL|", "0111")
+    return a.strip().upper().translate(fold) == b.strip().upper().translate(fold)
+
+
 def _one(rows: list, what: str):
     if len(rows) > 1:
         raise ManualReview(f"{len(rows)} {what} found; expected at most one",
@@ -57,7 +66,7 @@ def _order_in_front(ctx: Ctx) -> bool:
         return False
     saved = _one(_orders(ctx), "Orders with this Cust.Ref.")
     if saved:
-        return ed.number == saved.number
+        return same_no(ed.number, saved.number)
     return ed.number == ctx.get("order_no")  # the new, unsaved Order this run opened
 
 
@@ -66,7 +75,8 @@ def ensure_order_open(ctx: Ctx) -> None:
     saved = _one(_orders(ctx), "Orders with this Cust.Ref.")
     if saved:
         _drv(ctx).open_document(saved.number)
-        ctx["order_no"] = saved.number
+        ed = _drv(ctx).editor()
+        ctx["order_no"] = ed.number if ed else saved.number  # the editor's No. (UIA), not the list's OCR
     else:
         ctx["order_no"] = _drv(ctx).open_new_order()  # 1.4: keep the proposed No., record it
 
@@ -99,19 +109,27 @@ def ensure_order_header(ctx: Ctx) -> None:
 
 # --- stage 2: Debtor -----------------------------------------------------------------------------
 
+def _place(a) -> tuple[str, str, str, str]:
+    """Where an address is. The name line is left out: Fakturama's address box shows the company
+    there, and the Select-the-address list shows no street at all."""
+    return tuple(" ".join(v.split()).casefold() for v in (a.street, a.zip, a.city, a.country))
+
+
 def _matches(c: ContactRow, d: Debtor) -> bool:
+    """2.3: an exact row has the same Company, First Name, Name, ZIP and City."""
     return (c.company == d.company and c.first_name == d.first_name and c.last_name == d.last_name
-            and c.billing.same_place(d.billing))
+            and c.billing.zip == d.billing.zip and c.billing.city == d.billing.city)
 
 
-def _delivery_ok(c: ContactRow, d: Debtor) -> bool:
-    return (c.delivery or c.billing).same_place(d.delivery)
+def _addresses_ok(c: ContactRow, d: Debtor) -> bool:
+    """2.4 / 2.13: the populated Invoice address and Delivery address match the source."""
+    return _place(c.billing) == _place(d.billing) and _place(c.delivery or c.billing) == _place(d.delivery)
 
 
 def debtor_ok(ctx: Ctx) -> bool:
     c = _drv(ctx).selected_contact()
     d = ctx["order"].debtor
-    return bool(c and _matches(c, d) and _delivery_ok(c, d))
+    return bool(c and _matches(c, d) and _addresses_ok(c, d))
 
 
 def ensure_debtor_selected(ctx: Ctx) -> None:
@@ -123,24 +141,28 @@ def ensure_debtor_selected(ctx: Ctx) -> None:
         raise ManualReview(f"{len(exact)} Debtors match exactly; not choosing one",
                            {"contact_ids": [c.contact_id for c in exact]})
     if exact:
-        if not _delivery_ok(exact[0], d):
-            raise ManualReview("the existing Debtor has a different delivery address; master data is never "
-                               "edited (D-004)", {"contact_id": exact[0].contact_id})
         contact = exact[0]
     else:
         similar = [c for c in rows if c.company == d.company]
         if similar:
-            raise ManualReview(f"{len(similar)} Debtor(s) with company {d.company!r} differ in name or billing "
-                               "address; not creating a near-duplicate", {"contact_ids": [c.contact_id for c in similar]})
+            raise ManualReview(f"{len(similar)} Debtor(s) with company {d.company!r} differ in name, ZIP or "
+                               "city; not creating a near-duplicate", {"contact_ids": [c.contact_id for c in similar]})
         contact = _drv(ctx).create_contact(d, ctx["order"].payment.method)
         ctx["created"] = ctx.get("created", []) + [f"contact {contact.contact_id}"]
     _drv(ctx).select_contact(contact.contact_id)
+    shown = _drv(ctx).selected_contact()
+    if not (shown and _addresses_ok(shown, d)):
+        # an existing Debtor whose stored addresses differ: master data is never edited (D-004)
+        raise ManualReview("the selected Debtor's Invoice/Delivery address differs from the order; master data is never edited (D-004)",
+                           {"contact_id": contact.contact_id})
 
 
 # --- master data: payment method, VAT, products --------------------------------------------------
 
 def payment_method_ok(ctx: Ctx) -> bool:
-    return ctx["order"].payment.method in _drv(ctx).payment_methods()
+    """2.10.2: one exact row → reuse it; several → stop for review."""
+    method = ctx["order"].payment.method
+    return _one([m for m in _drv(ctx).payment_methods(method) if m == method], f"payment methods named {method!r}") is not None
 
 
 def ensure_payment_method(ctx: Ctx) -> None:
@@ -148,9 +170,25 @@ def ensure_payment_method(ctx: Ctx) -> None:
     _drv(ctx).create_payment_method(pay.method, pay.payment_code)
 
 
+def vat_name(rate: Decimal) -> str:
+    """3.4: "VAT" followed by the percentage, e.g. VAT 19%."""
+    return f"VAT {rate.normalize():f}%"
+
+
 def ensure_vat(rate: Decimal) -> tuple:
+    name = vat_name(rate)
+
     def ok(ctx: Ctx) -> bool:
-        return rate in _drv(ctx).vat_rates()
+        """3.5: reuse one row only when Name, Value and code S all match; any conflict stops."""
+        row = _one([v for v in _drv(ctx).vats() if v.name == name], f"VATs named {name!r}")
+        if row is None:
+            return False
+        if row.value != rate:
+            raise ManualReview(f"{name} exists with value {row.value}%", {"name": name, "value": str(row.value)})
+        code = _drv(ctx).vat_code(name)
+        if code != "S":
+            raise ManualReview(f"{name} exists with VAT code {code!r}, not S (Standard rate)", {"name": name, "code": code})
+        return True
 
     def act(ctx: Ctx) -> None:
         _drv(ctx).create_vat(rate)  # 3.4-3.6: "VAT {rate}%", code S
@@ -172,8 +210,17 @@ def ensure_product(item: LineItem) -> tuple:
 def ensure_line(item: LineItem) -> tuple:
     def ok(ctx: Ctx) -> bool:
         line = _one([ln for ln in _drv(ctx).lines() if ln.sku == item.sku], f"lines with SKU {item.sku}")
-        return bool(line and line.quantity == item.quantity and line.unit_net == item.unit_net
-                    and line.discount_pct == item.discount_pct)
+        if not (line and line.quantity == item.quantity and line.unit_net == item.unit_net
+                and line.discount_pct == item.discount_pct):
+            return False
+        # 3.14 / 3.16: the line's VAT and Price as Fakturama computed them
+        if line.vat_pct is not None and line.vat_pct != item.vat_pct:
+            raise ManualReview(f"line {item.sku} has VAT {line.vat_pct}%, the order says {item.vat_pct}%",
+                               {"sku": item.sku})
+        if line.price is not None and line.price != item.line_net:
+            raise ManualReview(f"line {item.sku} Price {line.price} ≠ qty × unit net × (1 − discount) = {item.line_net}",
+                               {"sku": item.sku, "shown": str(line.price), "expected": str(item.line_net)})
+        return True
 
     def act(ctx: Ctx) -> None:
         if not any(ln.sku == item.sku for ln in _drv(ctx).lines()):
@@ -198,7 +245,7 @@ def check_totals(ctx: Ctx) -> None:
 def order_saved(ctx: Ctx) -> bool:
     saved = _one(_orders(ctx), "Orders with this Cust.Ref.")
     ed = _drv(ctx).editor()
-    in_front = ed is not None and ed.kind == "Order" and saved is not None and ed.number == saved.number
+    in_front = ed is not None and ed.kind == "Order" and saved is not None and same_no(ed.number, saved.number)
     return saved is not None and (not in_front or not ed.dirty)
 
 
@@ -219,7 +266,7 @@ def ensure_invoice(ctx: Ctx) -> None:
     """Follow-up Invoice from the saved Order (4.6-4.7), never the toolbar's New Invoice."""
     order_row = _one(_orders(ctx), "Orders with this Cust.Ref.")
     ed = _drv(ctx).editor()
-    if not (ed and ed.kind == "Order" and ed.number == order_row.number):
+    if not (ed and ed.kind == "Order" and same_no(ed.number, order_row.number)):
         _drv(ctx).open_document(order_row.number)
     ctx["invoice_no"] = _drv(ctx).create_follow_up_invoice()
 
@@ -276,7 +323,7 @@ def final_check(ctx: Ctx) -> None:
     for inv in invoices:
         if inv.paid != (order.payment.status == "PAID"):
             problems.append(f"Invoice {inv.number} paid={inv.paid}, the order is {order.payment.status}")
-        if orders and inv.source_order not in (None, orders[0].number):
+        if orders and inv.source_order is not None and not same_no(inv.source_order, orders[0].number):
             problems.append(f"Invoice {inv.number} is linked to {inv.source_order}, not {orders[0].number}")
     if problems:
         raise ManualReview("final check failed", {"problems": problems})
@@ -291,11 +338,11 @@ def build_steps(order: Order) -> list[Step]:
              target=f"Order editor for {order.external_ref}", observe=lambda c: c.get("order_no")),
         Step("ensure_order_header", ensure_order_header, check=header_ok, brief_ref="1.5-1.7",
              target="date, Cust.Ref., Net", observe=_header_now),
+        Step("ensure_payment_method", ensure_payment_method, check=payment_method_ok, retries=0,
+             brief_ref="2.10.4", target=order.payment.method),
         Step("ensure_debtor_selected", ensure_debtor_selected, check=debtor_ok, retries=0, brief_ref="2.1-2.13",
              target=order.debtor.company,
              observe=lambda c: (s := _drv(c).selected_contact()) and f"{s.contact_id}: {s.company}"),
-        Step("ensure_payment_method", ensure_payment_method, check=payment_method_ok, retries=0,
-             brief_ref="2.10.4", target=order.payment.method),
     ]
     for rate in sorted({i.vat_pct for i in order.items}):
         ok, act = ensure_vat(rate)

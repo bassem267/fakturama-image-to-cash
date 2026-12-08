@@ -44,8 +44,8 @@ The main window title then reads `Fakturama - <work>\setup\fakturama-data`. The 
 ### Currency: EUR
 A fresh data folder takes its currency from the Windows locale: on an English (UK) Windows it shows **£** (the preference `PREFERENCE_CURRENCY_LOCALE` is `en/GB`). Orders are in EUR, so before a real run:
 1. Back up the data folder (`docs/testing.md`).
-2. In Fakturama's Preferences, open the currency setting and pick a locale whose currency is **EUR** and whose decimal point is `.` (the bot types amounts like `250.00`).
-3. Restart Fakturama and open a New Order: Total shows `€0.00`.
+2. In Fakturama: **File › Preferences › General › Currency locale = Ireland**. The example next to it shows `€-1,234.57`; the preference is stored as `ga/IE`. Ireland keeps `.` as the decimal point, which the bot types (`250.00`). The combo is long: click it, then type `Ire` to jump there.
+3. OK, then restart Fakturama and open a New Order: Total shows `€0.00`.
 
 `python -m order_bot doctor` checks this (`currency` line) and every `run` stops before Fakturama is touched if the totals are not in €.
 

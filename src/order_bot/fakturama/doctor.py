@@ -22,9 +22,9 @@ from dataclasses import dataclass
 from order_bot.fakturama.safety import CURRENCY_SYMBOLS, DATE_FORMATS
 
 EXPECTED_VERSION = "2.2.1"
-EUR_FIX = ("Fakturama shows amounts in {found}; the order is in EUR. Set Fakturama's currency locale "
-           "(Preferences, currency setting) to one whose currency is EUR and that keeps '.' as the decimal "
-           "point, then restart Fakturama. Steps: docs/setup-windows.md.")
+EUR_FIX = ("Fakturama shows amounts in {found}; the order is in EUR. In Fakturama: File > Preferences > "
+           "General > Currency locale = Ireland (example shown: €-1,234.57), OK, then restart Fakturama. "
+           "Steps: docs/setup-windows.md.")
 
 
 @dataclass

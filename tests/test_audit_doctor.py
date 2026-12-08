@@ -57,5 +57,5 @@ def test_locator_map_resolves_on_a_fake_editor(fake_tree_editor):
 
 def test_every_locator_has_a_known_strategy_and_screen():
     for key, loc in LOCATORS.items():
-        assert loc.strategy in ("name", "label", "image_after_label", "grid"), key
-        assert loc.screen in ("main", "order_editor", "select_dialog"), key
+        assert loc.strategy in ("name", "label", "image_after_label", "grid", "window", "after", "toolbar"), key
+        assert loc.screen in ("main", "order_editor", "invoice_editor", "select_dialog"), key

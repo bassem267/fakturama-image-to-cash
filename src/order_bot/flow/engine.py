@@ -232,6 +232,8 @@ class Runner:
             return Outcome.MANUAL_REVIEW, str(e), e.details
         except NotImplementedError as e:
             return Outcome.MANUAL_REVIEW, f"not implemented: {e}", None
+        except Exception as e:  # the screen isn't what the check expects: a person looks, nothing is written
+            return Outcome.MANUAL_REVIEW, f"check failed: {type(e).__name__}: {e}", None
         verify = step.verify or step.check or (lambda c: True)
         reason: str | None = None
         for attempt in range(1 + step.retries):

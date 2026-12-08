@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
-from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, ProductRow
+from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, ProductRow, VatRow
 from order_bot.models import Debtor, LineItem, money
 
 
@@ -25,7 +25,8 @@ class FakeDb:
     documents: list[dict] = field(default_factory=list)
     contacts: list[ContactRow] = field(default_factory=list)
     products: list[ProductRow] = field(default_factory=list)
-    vat_rates: list[Decimal] = field(default_factory=lambda: [Decimal(19), Decimal(7), Decimal(0)])
+    # a fresh Fakturama 2.2.1 database has one VAT, "Tax-free" (live, 2026-12-08); value → code
+    vats: list[tuple[VatRow, str]] = field(default_factory=lambda: [(VatRow("Tax-free", Decimal(0)), "Z")])
     payment_methods: list[str] = field(default_factory=list)
     counters: dict[str, itertools.count] = field(default_factory=lambda: {
         "Order": itertools.count(1), "Invoice": itertools.count(1), "contact": itertools.count(1)})
@@ -141,17 +142,22 @@ class FakeFakturama:
         e["contact_id"], e["dirty"] = contact_id, True
 
     # --- master data ---------------------------------------------------------------------------
-    def payment_methods(self) -> list[str]:
-        return list(self.db.payment_methods)
+    def payment_methods(self, name: str) -> list[str]:
+        return [m for m in self.db.payment_methods if name.lower() in m.lower()]
 
     def create_payment_method(self, name: str, code: str) -> None:
         self.db.payment_methods.append(name)
 
-    def vat_rates(self) -> list[Decimal]:
-        return list(self.db.vat_rates)
+    def vats(self) -> list[VatRow]:
+        return [v for v, _ in self.db.vats]
+
+    def vat_code(self, name: str) -> str:
+        return next(code for v, code in self.db.vats if v.name == name)
 
     def create_vat(self, rate: Decimal) -> None:
-        self.db.vat_rates.append(rate)
+        from order_bot.flow.ensure import vat_name
+
+        self.db.vats.append((VatRow(vat_name(rate), rate), "S"))
 
     def find_products(self, sku: str) -> list[ProductRow]:
         return [p for p in self.db.products if sku.lower() in p.sku.lower()]

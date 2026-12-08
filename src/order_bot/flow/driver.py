@@ -46,11 +46,20 @@ class ProductRow:
 
 
 @dataclass(frozen=True)
+class VatRow:
+    """A row of Data › VATs (the E-Invoice code is only in the VAT's editor: `Driver.vat_code`)."""
+    name: str
+    value: Decimal
+
+
+@dataclass(frozen=True)
 class LineRow:
     sku: str
     quantity: Decimal
     unit_net: Decimal
     discount_pct: Decimal
+    price: Decimal | None = None    # the line's Price column, when the driver can read it (3.16)
+    vat_pct: Decimal | None = None  # the line's VAT, when shown (3.14)
 
 
 @dataclass(frozen=True)
@@ -95,9 +104,10 @@ class Driver(Protocol):
     def create_contact(self, debtor: Debtor, payment_method: str) -> ContactRow: ...
     def select_contact(self, contact_id: str) -> None: ...
     # master data
-    def payment_methods(self) -> list[str]: ...
+    def payment_methods(self, name: str) -> list[str]: ...  # rows shown when searching `name`
     def create_payment_method(self, name: str, code: str) -> None: ...
-    def vat_rates(self) -> list[Decimal]: ...
+    def vats(self) -> list[VatRow]: ...
+    def vat_code(self, name: str) -> str: ...  # "S" for S (Standard rate)
     def create_vat(self, rate: Decimal) -> None: ...
     def find_products(self, sku: str) -> list[ProductRow]: ...
     def create_product(self, item: LineItem) -> None: ...

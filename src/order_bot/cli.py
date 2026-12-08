@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
             mode.add_argument("--simulate", action="store_true",
                               help="run the whole flow against an in-memory Fakturama (no app needed)")
             p.add_argument("--skip-duplicate-check", action="store_true",
-                           help="assume no Order with this Cust.Ref. exists (the Data › Documents search isn't built yet)")
+                           help="don't search Data › Documents for this Cust.Ref.; assume a fresh database (faster, knowingly unsafe)")
             p.add_argument("--backup", action="store_true", help="copy the Fakturama data folder into the run folder first")
             p.add_argument("--data-dir", help="Fakturama data folder for --backup (default: FAKTURAMA_DATA)")
     args = parser.parse_args(argv)

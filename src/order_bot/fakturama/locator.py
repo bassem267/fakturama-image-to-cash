@@ -107,6 +107,9 @@ def wait_until(probe: Callable[[], T | None], timeout: float = 15.0, interval: f
                 return value
         except NotFound:
             pass
+        except Exception as e:  # COMError: UIA elements vanish while windows open and close
+            if type(e).__name__ != "COMError":
+                raise
         if time.monotonic() >= deadline:
             raise NotFound(f"timed out after {timeout}s waiting for {what or probe}")
         time.sleep(interval)
@@ -125,13 +128,19 @@ def find_window(title_part: str, timeout: float = 15.0) -> Node:
     boxes are WindowControl children of the main window, not top-level windows (probe finding)."""
     auto = _auto()
 
+    def name(el) -> str:
+        try:
+            return el.Name or ""
+        except Exception:  # COMError: a window that is closing or still starting
+            return ""
+
     def probe():
         for w in auto.GetRootControl().GetChildren():
-            if title_part in (w.Name or ""):
+            if title_part in name(w):
                 return w
-            if MAIN_WINDOW_MARK in (w.Name or ""):
+            if MAIN_WINDOW_MARK in name(w):
                 for c in w.GetChildren():
-                    if c.ControlTypeName == "WindowControl" and title_part in (c.Name or ""):
+                    if c.ControlTypeName == "WindowControl" and title_part in name(c):
                         return c
         return None
 
@@ -176,3 +185,222 @@ def grid_rect(root: Node, near_label: str) -> tuple[int, int, int, int]:
     """Tier 4: the rectangle of the opaque NatTable pane next to a label, for OCR to read."""
     pane = by_label(root, near_label, "PaneControl")
     return rect(pane)
+
+
+def _dpi_scale(node: Node) -> float:
+    import ctypes
+
+    top = node.GetTopLevelControl()
+    return ctypes.windll.user32.GetDpiForWindow(top.NativeWindowHandle) / 96
+
+
+def tab_click(item: Node) -> None:
+    """Select a tab. SWT CTabFolder items report their UIA rectangle in 96-dpi units on a scaled
+    display (probe: 'Miscellaneous' at 595,315 inside a folder at 1041,629 on a 200% screen) and
+    SelectionItem.Select fails, so the click point is the item's rectangle, scaled by the window's
+    DPI when the unscaled one lies outside its tab folder. Still read at runtime, never stored."""
+    left, top, right, bottom = rect(item)
+    folder = item.GetParentControl()
+    fl, ft, fr, fb = rect(folder)
+
+    def inside(l, t, r, b):
+        return fl - 2 <= l and r <= fr + 2 and ft - 2 <= t and b <= fb + 2
+
+    if not inside(left, top, right, bottom):
+        s = _dpi_scale(item)
+        left, top, right, bottom = (round(v * s) for v in (left, top, right, bottom))
+        if not inside(left, top, right, bottom):
+            raise NotFound(f"tab {item.Name!r}: rectangle outside its folder even after DPI scaling")
+    _auto().Click((left + right) // 2, (top + bottom) // 2, waitTime=0.3)
+
+
+def type_text(node: Node, text: str) -> str:
+    """Focus the control, replace its content by typing (SWT only registers keyboard edits: a
+    ValuePattern write changes the text but not the editor's model), return what it shows."""
+    auto = _auto()
+    node.SetFocus()
+    if not same_element(auto.GetFocusedControl(), node):
+        rect_click(node)  # some SWT edits (a view's Search box) ignore UIA SetFocus
+        if not same_element(auto.GetFocusedControl(), node):
+            raise NotFound(f"could not focus {node.ControlTypeName} {node.Name!r}; not typing")
+    auto.SendKeys("{Ctrl}a{Delete}", waitTime=0.05)
+    if text:
+        auto.SendKeys(text.replace("{", "{{}").replace("}", "{}}"), interval=0.005, waitTime=0.1)
+    return get_value(node)
+
+
+def select_combo(node: Node, item: str, max_steps: int = 400) -> str:
+    """Choose a combo item so SWT sees a selection event: select it through UIA, then nudge with
+    the keyboard (Down/Up or Up/Down) so the widget fires its event; returns the value shown."""
+    auto = _auto()
+    ec = node.GetExpandCollapsePattern()
+    ec.Expand()
+    time.sleep(0.4)
+    items = [n for n in walk(node, 4) if n.ControlTypeName == "ListItemControl" and (n.Name or "").strip() == item.strip()]
+    if len(items) != 1:
+        ec.Collapse()
+        raise NotFound(f"combo item {item!r}: {len(items)} matches")
+    items[0].GetSelectionItemPattern().Select()
+    ec.Collapse()
+    node.SetFocus()
+    def shown() -> str:
+        return get_value(node).strip()
+
+    for first, second in (("{Down}", "{Up}"), ("{Up}", "{Down}")):
+        auto.SendKeys(first, waitTime=0.15)
+        if shown() != item.strip():
+            auto.SendKeys(second, waitTime=0.2)
+            if shown() == item.strip():
+                return shown()
+        # else: first/last item, the key didn't move; try the other direction
+    return shown()
+
+
+def nth_after_label(root: Node, label: str, control_type: str, n: int, within_levels: int = 2) -> Node:
+    """Like by_label, but the n-th (0-based) control of that type after the label: the Last Name
+    edit after 'First Name Last Name', the City edit after 'ZIP - City'."""
+    labels = find_all(root, "TextControl", label)
+    if len(labels) != 1:
+        raise NotFound(f"label {label!r}: {len(labels)} matches")
+    anchor = scope = labels[0]
+    for _ in range(within_levels):
+        parent = scope.GetParentControl()
+        if parent is None:
+            break
+        scope = parent
+    seen, count = False, -1
+    for node in walk(scope):
+        if same_element(node, anchor):
+            seen = True
+        elif seen and node.ControlTypeName == control_type:
+            count += 1
+            if count == n:
+                return node
+    raise NotFound(f"no {control_type} #{n} after label {label!r}")
+
+
+def editor_tab(root: Node, title: str) -> Node:
+    """The editor TabControl whose title is `title` (a leading '*' marks unsaved changes)."""
+    hits = [t for t in find_all(root, "TabControl") if (t.Name or "").lstrip("*") == title]
+    if len(hits) != 1:
+        raise NotFound(f"editor {title!r}: {len(hits)} open")
+    return hits[0]
+
+
+def is_dirty(tab: Node) -> bool:
+    return (tab.Name or "").startswith("*")
+
+
+def type_date(node: Node, day: int, month: int, year: int) -> str:
+    """Set Fakturama's date field (a Nebula CDateTime: one Win32 Edit showing e.g. '8 Dec 2026').
+
+    Ctrl+A and a ValuePattern write don't work on it (the write is lost on the next redraw; live
+    probe 2026-12-08). It edits one field at a time: Right moves to the next field, Up/Down step the
+    active one, digits replace it. Which field is active is found by stepping Up and back Down and
+    seeing which part of the text changed; the part's role comes from its text (letters = month,
+    four digits = year, else day). Returns the text shown afterwards."""
+    import calendar
+
+    auto = _auto()
+    node.SetFocus()
+    time.sleep(0.2)
+
+    def parts() -> list[str]:
+        return get_value(node).split()
+
+    def key(k: str) -> None:
+        auto.SendKeys(k, interval=0.03, waitTime=0.2)
+
+    def role(token: str) -> str:
+        return "month" if token.isalpha() else "year" if len(token) == 4 else "day"
+
+    def active() -> str | None:
+        before = parts()
+        key("{Up}")
+        after = parts()
+        if after != before:
+            key("{Down}")
+        changed = [i for i in range(min(len(before), len(after))) if before[i] != after[i]]
+        if not changed:
+            return None
+        # a day stepping over a month end changes the month too: the first changed part is the field
+        return role(before[changed[-1]] if role(before[changed[0]]) == "month" and len(changed) > 1 else before[changed[0]])
+
+    def goto(target: str) -> None:
+        for _ in range(5):
+            if active() == target:
+                return
+            key("{Right}")
+        raise NotFound(f"date field: could not reach the {target} part")
+
+    months = [m.lower() for m in calendar.month_abbr]
+    goto("day")
+    key("01")  # a day that exists in every month while the month changes
+    goto("month")
+    now = next(t for t in parts() if t.isalpha())
+    delta = month - months.index(now.lower()[:3])
+    key(("{Up}" if delta > 0 else "{Down}") * abs(delta)) if delta else None
+    goto("year")
+    key(f"{year:04d}")
+    goto("day")
+    key(f"{day:02d}")
+    auto.SendKeys("{Tab}", waitTime=0.3)
+    return get_value(node)
+
+
+def next_after(root: Node, name: str, control_type: str, within_levels: int = 2) -> Node:
+    """The first control of `control_type` after the one control named `name` (of any type), in
+    document order within its parent's parent: the combo right of the 'paid' checkbox."""
+    anchors = [n for n in walk(root) if (n.Name or "") == name and n.ControlTypeName != control_type]
+    if len(anchors) != 1:
+        raise NotFound(f"anchor {name!r}: {len(anchors)} matches")
+    scope = anchors[0]
+    for _ in range(within_levels):
+        parent = scope.GetParentControl()
+        if parent is None:
+            break
+        scope = parent
+    seen = False
+    for node in walk(scope):
+        if same_element(node, anchors[0]):
+            seen = True
+        elif seen and node.ControlTypeName == control_type:
+            return node
+    raise NotFound(f"no {control_type} after {name!r}")
+
+
+def paste_text(node: Node, text: str) -> None:
+    """Replace a field's content in one edit (clipboard paste), so a search filters once on the
+    whole text. Fakturama's Select a product takes the product by itself as soon as the filter
+    leaves one row, so typing an SKU letter by letter can pick a different product on the way
+    (live: typing 'C' picked CHR-ERG-01). The user's clipboard text is put back afterwards."""
+    auto = _auto()
+    node.SetFocus()
+    if not same_element(auto.GetFocusedControl(), node):
+        rect_click(node)
+    try:
+        saved = auto.GetClipboardText()
+    except Exception:
+        saved = None
+    auto.SendKeys("{Ctrl}a{Delete}", waitTime=0.05)
+    auto.SetClipboardText(text)
+    auto.SendKeys("{Ctrl}v", waitTime=0.3)
+    if saved is not None:
+        auto.SetClipboardText(saved)
+
+
+def by_name_outside(root: Node, control_type: str, name: str, outside: str) -> Node:
+    """Like by_name, ignoring matches inside a control of type `outside` (e.g. the main toolbar's
+    button when an open view has a button with the same name)."""
+    def inside(n: Node) -> bool:
+        p = n.GetParentControl()
+        while p is not None and not same_element(p, root):
+            if p.ControlTypeName == outside:
+                return True
+            p = p.GetParentControl()
+        return False
+
+    hits = [n for n in find_all(root, control_type, name) if not inside(n)]
+    if len(hits) != 1:
+        raise NotFound(f"{control_type} named {name!r} outside {outside}: {len(hits)} matches")
+    return hits[0]

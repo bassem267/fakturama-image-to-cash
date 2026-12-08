@@ -46,7 +46,9 @@ Runtime ids (`AutomationId`) are window handles that change every run, so they a
 1. **UIA by Name + control type** inside a known ancestor (the active editor tab or dialog), driven through patterns: Value for text, Invoke for buttons, ExpandCollapse/Selection for combos, Toggle for checkboxes.
 2. **UIA label-anchored:** find the `Text` label, then the next sibling of the expected type. Covers No., Date, the price-mode combo and the search boxes.
 3. **Runtime-rectangle click** for elements with no pattern (the picker icons): the click point is the centre of the element's UIA bounding rectangle, read at that moment.
-4. **OCR restricted to a NatTable pane's UIA rectangle.** Needed to *read* selector rows (the exact-match and ambiguity rules in 2.3 and 3.3 compare visible Company, First Name, Name, ZIP, City or SKU) and to locate item-line cells. Row/cell positions come from OCR word boxes inside that rectangle; cell edits use keyboard navigation (Tab/arrows, type, Enter) after focusing the pane through UIA.
+4. **OCR restricted to a NatTable pane's UIA rectangle.** Needed to *read* selector rows (the exact-match and ambiguity rules in 2.3 and 3.3 compare visible Company, First Name, Name, ZIP, City or SKU) and item-line cells. As built: the pane is captured, its gridlines are found from pixel medians, and each cell is OCR'd on its own (padded, upscaled, retried at several scales); columns are matched by header text. A cell is edited by clicking the centre of its box, typing, Enter, Esc. OCR's O/I for 0/1 in codes is folded before comparing, and a truncated cell ("…") matches by prefix only, confirmed elsewhere (D-019, D-020).
+
+**What the live build added** (2.2.1 quirks, D-016 to D-018): fields ignore UIA Value writes, so text is typed; the date fields are CDateTime widgets typed part by part; "Select a product" picks the row by itself when one remains, so Product existence is read from Data › Products; the Items grid shows ~1.5 rows unless the editor is maximised.
 
 There are **no hardcoded coordinates**: every click point comes from a UIA rectangle at runtime, so window size, position and DPI don't matter.
 
@@ -71,7 +73,7 @@ Each step is "ensure X": **check** whether X already holds (read from the UI), *
 
 ## 5. Verification, fail-safes and evidence
 - Every write is read back from the UI and compared after the UI's own formatting; a mismatch stops the run with expected vs actual.
-- Before Save, Fakturama's VAT and Total (and Net, when shown) must equal the source within 0.01 and be in the order's currency. The probe found Fakturama showing £ (en-GB locale), so the currency must be set to EUR first; the check catches it.
+- Before Save, Fakturama's VAT and Total (and Net, when shown) must equal the source within 0.01 and be in the order's currency. The probe found Fakturama showing £ (en-GB locale), so the currency must be set to EUR first (Preferences › General › Currency locale = Ireland); the check catches it.
 - Before every step a guard checks Fakturama is the foreground window with no unexpected dialog. Each step has a timeout and bounded retries; saves are never retried.
 - Kill switch: a `STOP` file in the run folder, or Ctrl+C, stops before the next step. `--dry-run` runs only the read-only steps; `--extract-only` never opens Fakturama; `--backup` copies the data folder first.
 - Any stop writes `manual_review.json`: step, reason, expected vs actual, screenshots.

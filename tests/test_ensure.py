@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from order_bot.flow.driver import ContactRow, ProductRow
+from order_bot.flow.driver import ContactRow, ProductRow, VatRow
 from order_bot.flow.engine import Outcome, Runner
 from order_bot.flow.ensure import build_steps
 from order_bot.flow.fake import FakeDb, FakeFakturama, SimulatedCrash
@@ -61,6 +61,7 @@ def test_crash_anywhere_then_rerun_finishes_without_duplicates(sample_order, tmp
 def test_prepopulated_database_reuses_master_data(sample_order, tmp_path):
     d = sample_order.debtor
     db = FakeDb(payment_methods=["Bank Transfer"])
+    db.vats.append((VatRow("VAT 19%", Decimal(19)), "S"))
     db.contacts.append(ContactRow("7", d.company, d.first_name, d.last_name, d.billing, d.delivery))
     for item in sample_order.items:
         db.products.append(ProductRow(item.sku, item.description, item.product_gross_price, item.vat_pct))
@@ -137,3 +138,28 @@ def test_audit_log_masks_pii(sample_order, tmp_path):
     for secret in (sample_order.debtor.email, sample_order.debtor.phone, sample_order.debtor.billing.street):
         assert secret not in log
     assert "m***@example.test" in log and "**20" in log
+
+
+def test_vat_with_conflicting_value_stops(sample_order, tmp_path):
+    db = FakeDb()
+    db.vats.append((VatRow("VAT 19%", Decimal(16)), "S"))
+    result, _ = run(sample_order, FakeFakturama(db), tmp_path)
+    assert result.stopped_at == "ensure_vat_19" and "value" in result.reason
+
+
+def test_vat_with_other_code_stops(sample_order, tmp_path):
+    db = FakeDb()
+    db.vats.append((VatRow("VAT 19%", Decimal(19)), "AE"))
+    result, _ = run(sample_order, FakeFakturama(db), tmp_path)
+    assert result.stopped_at == "ensure_vat_19" and "code" in result.reason
+
+
+def test_two_payment_methods_with_one_name_stop(sample_order, tmp_path):
+    result, _ = run(sample_order, FakeFakturama(FakeDb(payment_methods=["Bank Transfer", "Bank Transfer"])), tmp_path)
+    assert result.stopped_at == "ensure_payment_method"
+
+
+def test_vat_name_format():
+    from order_bot.flow.ensure import vat_name
+
+    assert vat_name(Decimal("19")) == "VAT 19%" and vat_name(Decimal("7.50")) == "VAT 7.5%"

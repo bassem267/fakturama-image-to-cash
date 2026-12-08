@@ -13,7 +13,8 @@ A Python bot that reads an order image and enters it into the Fakturama 2.2.1 de
 | `src/order_bot/extract/validate.py` | Line nets, net/VAT/gross totals, payment-date rule. Any issue = manual review |
 | `src/order_bot/fakturama/locators.py` | **The locator map**: every UI target by semantic name and strategy; fix UI changes here |
 | `src/order_bot/fakturama/doctor.py` | `doctor` / preflight: version, foreground, dialogs, DPI, currency, date format, every locator |
-| `src/order_bot/fakturama/driver.py` | The `Driver` over the live app (UIA + OCR); unbuilt parts stop cleanly for review |
+| `src/order_bot/fakturama/driver.py` | `LiveDriver`: the `Driver` over the live app (UIA + typing + grid OCR), stages 1–5 |
+| `src/order_bot/fakturama/grid.py` | NatTable grids: gridlines from pixels inside the pane's UIA rectangle, per-cell OCR, column matching by header |
 | `src/order_bot/fakturama/safety.py` | Read-back, totals and currency check, guard, data-folder backup |
 | `src/order_bot/fakturama/locator.py` | Tiered UIA locator: `by_name`, `by_label`, `nth_image_after_label`, `rect_click`, `grid_rect`, `wait_until`, `find_window` |
 | `src/order_bot/fakturama/ocr.py` | Windows OCR (`Windows.Media.Ocr`): `ocr_image`, `ocr_region(image, rect)` for a UIA rectangle, `WindowsOcr.read(screen_rect)` |
@@ -26,6 +27,7 @@ A Python bot that reads an order image and enters it into the Fakturama 2.2.1 de
 | `memory/status.md` | Where things are, decisions, what's next: read this first on a new device |
 | `docs/setup-windows.md` | How Fakturama 2.2.1 and the bot were installed, step by step |
 | `tools/probe/`, `docs/probe/` | UIA probe scripts and their dumps and screenshots of Fakturama |
+| `docs/evidence/` | The final end-to-end run on the live app: step screenshots, masked log, summary, the resulting Fakturama database |
 | `tests/` | pytest, three levels (`docs/testing.md`): unit always; `--live` locator smoke; `--e2e` end to end |
 
 ## Setup (Windows, Python 3.13)
@@ -68,12 +70,12 @@ python -m order_bot run samples\00-sample-order-image.png --backup         # ful
 |---|---|
 | `--extract-only` | Extract and validate; Fakturama is never touched |
 | `--dry-run` | Also runs the read-only steps (preflight, duplicate check); stops skipping at the first step that writes |
-| `--skip-duplicate-check` | Goes on although the Cust.Ref. duplicate check (D-008) isn't built yet; without it the run stops there |
+| `--skip-duplicate-check` | Skips the Data › Documents search for the Cust.Ref. and assumes a fresh database (knowingly unsafe; for timing runs only) |
 | `--backup` (`--data-dir` or `FAKTURAMA_DATA`) | Copies the Fakturama data folder into the run folder before any write |
 | Kill switch | Create a file named `STOP` in the run folder, or press Ctrl+C: the run stops before the next step |
 | Guard | Before each step: Fakturama must be the foreground window, with no unexpected dialog |
 | Read-back | Every write is read back from the UI; a mismatch stops the run with expected vs actual |
-| Totals check | Before Save: VAT and Total (Net when shown) within 0.01 and in the order's currency. Fakturama on the dev PC shows £: set its currency to EUR |
+| Totals check | Before Save: VAT and Total (Net when shown) within 0.01 and in the order's currency. Fakturama must show EUR (`docs/setup-windows.md`) |
 | Timeouts, retries | Per-step timeout and bounded retries; saves are never retried |
 
 Any stop writes `runs/<run_id>/manual_review.json` (step, reason, expected vs actual, screenshots) and exits **2** (extraction or validation needs review), **3** (the Fakturama flow stopped) or **4** (preflight failed: run `doctor`).
@@ -107,14 +109,26 @@ Each `run` writes `runs/<run_id>/`: `order.json` and `extraction.json` (full val
 | OCR extraction (free) | Done: Windows OCR 42/42 fields on the sample; consensus with RapidOCR (39 agree, 2 single-source), equals the fixture; tested |
 | Fail-safes | Done, unit-tested: kill switch, guard, timeouts, dry run, read-back, totals check, backup, manual_review.json |
 | Claude vision extraction | Written; not yet run against the API (needs a key with credits) |
-| Locator tiers 1–3 (`by_name`, `by_label`, `nth_image_after_label`, `rect_click`) | Done; tree logic unit-tested on a fake tree, and checked read-only against a running Fakturama 2.2.1 (No., Date, Cust.Ref., the price-mode combo, both picker icons, Save) |
-| Step engine (verify, retry, manual review, log, screenshots) | Done, unit-tested |
-| Stage 1: preflight, open Order, record No., set Cust.Ref. (with read-back) | Implemented |
-| Stage 1: Date, Net price mode | Stub |
-| Stages 2–5: Debtor, Products and lines, save + Invoice, payment and final check | Stubs: each stops the run cleanly at that step |
+| Locators, `doctor`, step engine, audit trail | Done, unit-tested; locators checked against a running Fakturama 2.2.1 |
+| Stage 1: open Order, Date, Cust.Ref., Net mode; duplicate check in Data › Documents | Done, live |
+| Stage 2: Debtor select or create (second Delivery address), payment method Bank Transfer = Credit transfer | Done, live |
+| Stage 3: VAT 19% check or create (code S), Products CHR-ERG-01 (gross 297.50) and MAT-DESK-02 (gross 47.60), lines with Qty., U.Price, Discount | Done, live |
+| Stage 4–5: totals, save Order, follow-up Invoice, paid on 2026-07-18 with Value 678.30, final check in Data › Documents | Done, live |
+
+**Live results (Fakturama 2.2.1, EUR, 2026-12-08)**, kept in [`docs/evidence/2026-12-08-e2e/`](docs/evidence/2026-12-08-e2e/):
+- Clean database: 15/15 steps OK. Order PO000001 (14 Jul 2026, open, €678.30) and Invoice INV000001 (paid, Bank Transfer, 18 Jul 2026, Value €678.30; net 570.00, VAT 108.30).
+- Re-run of the same image on that database: 12 steps `already_satisfied`, 3 read-only checks done, nothing written, no unsaved tabs.
+
+**Where the bot differs from the brief, and why** (`docs/DECISIONS.md`):
+- The payment method is ensured before the Debtor instead of from inside the open Debtor editor (D-022).
+- "Select a product" picks the row by itself when the search leaves one, so the Product existence check reads Data › Products; the line is then added through the selector and the line count verified (D-017).
+- New product comes from the main toolbar, because the left panel's entry errors while Data › Products is open (D-018).
+- A known customer's "has already ordered n times" Information dialog is closed with OK and noted (D-023).
 
 ## What's left
-- Use the OCR engine (`WindowsOcr.read`) on Fakturama's grids to read selector rows and item-line cells; exact-match and ambiguity rules on the rows read.
+- Items grids with more than ~12 lines aren't scrolled yet: such an order stops for manual review.
+- A few field names (e.g. "Name", "Create a new tax rate") are still inline in `fakturama/driver.py`; they belong in `locators.py`.
+- The driver's notes (dismissed dialogs) aren't written to `run.jsonl` yet.
 - OCR extraction is tuned on one layout (labelled fields, ruled items table); other layouts need Claude or new anchors.
-- Stages 2–5 against the live app, then the annotated screenshots for the submission.
-- The Cust.Ref. duplicate-Order check (D-008) before opening a New Order.
+- Claude vision has not been run against the API (no credits).
+- Tested on one machine (Windows 11, 200 % scaling, English UI). Other scalings and languages need a `doctor` pass and probably new header names.
