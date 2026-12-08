@@ -1,0 +1,2 @@
+# Installs the bot in editable mode with its dev tools; dependencies live in pyproject.toml.
+-e .[dev]
