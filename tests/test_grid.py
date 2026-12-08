@@ -98,3 +98,12 @@ def test_parse_address_box():
     assert (company, first, last) == ("Northstar Office GmbH", "Marta", "Klein")
     assert (a.street, a.zip, a.city, a.country) == ("Friedrichstrasse 88", "10117", "Berlin", "Germany")
     assert parse_address_box("") is None
+
+
+def test_canonical_no_undoes_ocr_swaps_in_the_digit_tail():
+    from order_bot.fakturama.driver import canonical_no
+    known = {"PO000001"}
+    assert canonical_no("INVOOOOOI", known) == "INV000001"
+    assert canonical_no("INV000001", known) == "INV000001"
+    assert canonical_no("INVOOOOOI", set()) == "INVOOOOOI"  # no width known: as read
+    assert canonical_no("INVOICE", known) == "INVOICE"  # tail isn't number-shaped: as read

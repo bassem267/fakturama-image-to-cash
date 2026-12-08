@@ -111,18 +111,18 @@ Each `run` writes `runs/<run_id>/`: `order.json` and `extraction.json` (full val
 | Claude vision extraction | Written; not yet run against the API (needs a key with credits) |
 | Locators, `doctor`, step engine, audit trail | Done, unit-tested; locators checked against a running Fakturama 2.2.1 |
 | Stage 1: open Order, Date, Cust.Ref., Net mode; duplicate check in Data › Documents | Done, live |
-| Stage 2: Debtor select or create (second Delivery address), payment method Bank Transfer = Credit transfer | Done, live |
-| Stage 3: VAT 19% check or create (code S), Products CHR-ERG-01 (gross 297.50) and MAT-DESK-02 (gross 47.60), lines with Qty., U.Price, Discount | Done, live |
+| Stage 2: Debtor select or create (second Delivery address), payment method Bank Transfer = Credit transfer chosen inside the Debtor (created in terms of payment if missing) | Done, live |
+| Stage 3: Product found through Select a product, else VAT 19% check or create (code S) and Product created: CHR-ERG-01 (gross 297.50), MAT-DESK-02 (gross 47.60); lines with Qty., U.Price, Discount | Done, live |
 | Stage 4–5: totals, save Order, follow-up Invoice, paid on 2026-07-18 with Value 678.30, final check in Data › Documents | Done, live |
 
 **Live results (Fakturama 2.2.1, EUR, 2026-12-08)**, kept in [`docs/evidence/2026-12-08-e2e/`](docs/evidence/2026-12-08-e2e/):
-- Clean database: 15/15 steps OK. Order PO000001 (14 Jul 2026, open, €678.30) and Invoice INV000001 (paid, Bank Transfer, 18 Jul 2026, Value €678.30; net 570.00, VAT 108.30).
-- Re-run of the same image on that database: 12 steps `already_satisfied`, 3 read-only checks done, nothing written, no unsaved tabs.
+- Clean database, on the brief's click path: 13/13 steps OK. Order PO000001 (14 Jul 2026, open, €678.30) and Invoice INV000001 (paid, Bank Transfer, 18 Jul 2026, Value €678.30; net 570.00, VAT 108.30).
+- Re-run of the same image on that database: 10 steps `already_satisfied`, 3 read-only checks done, nothing written, no unsaved tabs.
 
-**Where the bot differs from the brief, and why** (`docs/DECISIONS.md`):
-- The payment method is ensured before the Debtor instead of from inside the open Debtor editor (D-022).
-- "Select a product" picks the row by itself when the search leaves one, so the Product existence check reads Data › Products; the line is then added through the selector and the line count verified (D-017).
-- New product comes from the main toolbar, because the left panel's entry errors while Data › Products is open (D-018).
+**The brief's click path, and where Fakturama blocks it** (`docs/DECISIONS.md`). The bot follows the brief's steps: the payment method is chosen inside the open Debtor (D-022) and Select a product is the Product existence check (D-017). It departs only where Fakturama 2.2.1 stops it, each with a screenshot in [`docs/evidence/blockers/`](docs/evidence/blockers/):
+- **New product** comes from the main toolbar: the left panel's entry fails with a callEditor error depending on which view is active (D-018).
+- **A payment method created while the Debtor is open** isn't in its Payment list (the list is filled when the editor opens), so the unsaved Debtor is closed without saving and opened again (D-026).
+- Select a product takes a lone search result by itself, so every pick is read back and a wrong SKU stops the run (D-017).
 - A known customer's "has already ordered n times" Information dialog is closed with OK and noted (D-023).
 
 ## Screenshots
@@ -144,7 +144,7 @@ The final live run, annotated (`docs/evidence/annotated/`, made by `tools/annota
 ## If I had 3 more hours
 Draft answer to the brief's written question, most valuable first:
 1. **Prove the long-order path live.** Run a 15-line order through the real app (paging through the Items grid), and the unpaid and existing-Debtor variants; keep their runs as evidence next to the first.
-2. **Agree the three deviations from the brief** with the reviewer: Product existence read from Data › Products because Select a product auto-picks (D-017), payment method set up before the Debtor (D-022), toolbar New product (D-018). Each is a small switch in `ensure.py` if the answer is "follow the brief literally".
+2. **Close the two Fakturama gaps upstream or in config:** ask whether the left-panel New product error (D-018) and the Debtor's Payment list being filled only on open (D-026) are known 2.2.1 bugs, and drop the workarounds if a later version fixes them.
 3. **More image variants.** A handful of differently laid-out, photographed and skewed orders as fixtures, to measure the consensus extraction instead of trusting one sample, and gates tuned on what fails.
 4. **Run it as a service.** A job queue (one Fakturama per worker; a run is already resumable by Cust.Ref.), a small review UI over `manual_review.json` that lets a person fix a field and resume, and metrics per step (duration, retries, stops by reason) from `run.jsonl`.
 5. **Locator versioning.** Key `locators.py` by Fakturama version and UI language, and have `doctor` pick the map, so an update is a new map plus a `doctor` run rather than a code change.

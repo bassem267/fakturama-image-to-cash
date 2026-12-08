@@ -16,7 +16,7 @@ from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, match
                                       scroll_to)
 from order_bot.fakturama.locators import DOC_KIND_LABELS, LOCATORS, TITLES, resolve
 from order_bot.fakturama.safety import parse_display_date, same_value
-from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, ProductRow, VatRow
+from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, VatRow
 from order_bot.models import Address, Debtor, LineItem
 
 
@@ -57,6 +57,22 @@ def fold_ocr(text: str) -> str:
     return text.strip().upper().translate(str.maketrans("OIL|", "0111"))
 
 
+def canonical_no(text: str, known: set[str]) -> str:
+    """A document number read only by OCR (the Documents list), with the letter/digit swaps in its
+    digit tail undone: 'INVOOOOOI' -> 'INV000001'. The tail length comes from numbers already read
+    through UIA (Fakturama pads every kind to the same width by default); with none known, or when
+    the shapes don't fit, the text is returned as read."""
+    text = text.strip()
+    widths = {len(m.group()) for n in known if (m := re.search(r"\d+$", n))}
+    if len(widths) != 1:
+        return text
+    width = widths.pop()
+    head, tail = text[:-width], text[-width:]
+    if not head or not re.fullmatch(r"[0-9OIL|]+", tail.upper()):
+        return text
+    return head + fold_ocr(tail)
+
+
 def _exists(node) -> bool:
     try:
         return bool(node.Exists(0, 0))
@@ -65,6 +81,21 @@ def _exists(node) -> bool:
 
 
 _ZIP_CITY = re.compile(r"^(?:[A-Z]{2}-)?(\S+)\s+(.+)$")
+
+
+def _ticked(row) -> bool:
+    """A checkbox row of an SWT check-table: the tick box is the square at the row's left end; a
+    ticked box is filled with the accent blue (Windows 11), an empty one is white with a grey rim."""
+    import ctypes
+
+    from PIL import ImageGrab
+
+    left, top, _, bottom = L.rect(row)
+    side = bottom - top
+    ox, oy = ctypes.windll.user32.GetSystemMetrics(76), ctypes.windll.user32.GetSystemMetrics(77)
+    box = ImageGrab.grab(all_screens=True).crop((left - ox, top - oy, left - ox + side, bottom - oy)).convert("RGB")
+    blue = sum(1 for r, g, b in box.getdata() if b > 150 and r < 80)
+    return blue > side  # a filled tick box is a few hundred such pixels; an empty one none
 
 
 def parse_address_box(text: str):
@@ -98,6 +129,8 @@ class LiveDriver:
         self._order_title: str | None = None  # the Order editor's tab title ("New Order" until saved)
         self._invoice_title: str | None = None
         self._skus: list[str] = []  # SKUs of this order, to undo OCR O/0 and I/1 swaps when reading lines
+        self._known_skus: set[str] = set()  # typed by the bot, or other rows of a multi-row selector list
+        self._contact_open = False  # 2.10: the New Debtor editor is open while a payment method is made
         self.notes: list[str] = []  # informational messages Fakturama showed (kept for the run log)
         self._doc_refs: dict[str, str] = {}  # folded document No. → the Cust.Ref. it was listed under
         self._numbers: set[str] = set()  # document numbers read through UIA, to undo OCR swaps in the list
@@ -131,7 +164,8 @@ class LiveDriver:
                     continue
                 if not matches_shown(cust_ref, c["Cust.Ref."]):
                     continue  # the search also matches other columns
-                number = next((n for n in self._numbers if fold_ocr(n) == fold_ocr(c["Document"])), c["Document"])
+                number = next((n for n in self._numbers if fold_ocr(n) == fold_ocr(c["Document"])),
+                              canonical_no(c["Document"], self._numbers))
                 try:
                     total = _num(c["Total"])
                 except ValueError:
@@ -373,13 +407,15 @@ class LiveDriver:
         self._close(dlg, "dialog.cancel")
         return [c for c, _ in rows]
 
-    def create_contact(self, debtor: Debtor, payment_method: str) -> ContactRow:
-        """2.5-2.11: New Debtor editor; Main address = billing with the Invoice role (and Delivery if the
-        same); otherwise a second address with the Delivery role; Miscellaneous; Payment; Save once."""
+    def start_contact(self, debtor: Debtor) -> None:
+        """2.5-2.9: New Contact in the left New panel; Company, names; Main address = billing with the
+        Invoice role (and Delivery if the same), else a second address with the Delivery role (D-004);
+        Miscellaneous. The editor stays open, unsaved, for the Payment step (2.10)."""
         win = self.win
-        L.invoke(resolve(win, "toolbar.new_contact"))
+        L.rect_click(resolve(win, "nav.new_contact"))
         tab = L.wait_until(lambda: L.editor_tab(win, TITLES["contact"]), self.timeout, what="New Debtor editor")
-        customer_id = L.get_value(resolve(tab, "contact.customer_id"))  # 2.6: keep the proposed ID
+        self._contact_open = True
+        self._contact_id = L.get_value(resolve(tab, "contact.customer_id"))  # 2.6: keep the proposed ID
         self._type(resolve(tab, "contact.company"), debtor.company, "Company")
         self._type(resolve(tab, "contact.first_name"), debtor.first_name, "First Name")
         self._type(resolve(tab, "contact.last_name"), debtor.last_name, "Last Name")
@@ -397,12 +433,53 @@ class LiveDriver:
             self._type(misc, debtor.alias, "Alias name")
         self._type(resolve(tab, "contact.discount"), "0%", "Discount", kind="percent")
         self._combo(resolve(tab, "contact.net_gross"), "Net", "Net or Gross")
+        self._debtor = debtor
+
+    def _contact_tab(self):
+        return L.editor_tab(self.win, TITLES["contact"])
+
+    def contact_payment_methods(self) -> list[str]:
+        """2.10: what the open Debtor's Payment list offers."""
+        return L.combo_items(resolve(self._contact_tab(), "contact.payment"))
+
+    def discard_contact(self) -> None:
+        """D-026: close the New Debtor without saving. Ctrl+W asks in 'Save Parts' with the editor's
+        row ticked; untick it (its checkbox sits at the row's left end, inside the row's UIA rectangle;
+        UIA doesn't report the tick, so it is read from the pixels there), then OK."""
+        from order_bot.flow.engine import ManualReview
+
+        win = self.win
+        L.tab_click(next(t for t in L.find_all(win, "TabItemControl") if (t.Name or "").lstrip("*") == TITLES["contact"]))
+        time.sleep(0.5)
+        L._auto().SendKeys("{Ctrl}w", waitTime=1.0)
+        dlg = L.wait_until(lambda: _maybe(lambda: resolve(win, "dialog.save_parts")), self.timeout, what="Save Parts")
+        row = L.by_name(dlg, "ListItemControl", TITLES["contact"])
+        for _ in range(2):
+            if not _ticked(row):
+                break
+            left, top, _, bottom = L.rect(row)
+            L._auto().Click(left + (bottom - top) // 2, (top + bottom) // 2, waitTime=0.5)
+        if _ticked(row):
+            L.invoke(resolve(dlg, "dialog.cancel"))
+            raise ManualReview("couldn't untick New Debtor in Save Parts; nothing was saved", {})
+        L.invoke(resolve(dlg, "dialog.ok"))
+        L.wait_until(lambda: not [t for t in L.find_all(win, "TabItemControl")
+                                  if (t.Name or "").lstrip("*") == TITLES["contact"]] or None,
+                     self.timeout, what="New Debtor closed")
+        self._contact_open = False
+        self._back_to_order()
+
+    def finish_contact(self, payment_method: str) -> ContactRow:
+        """2.10.6-2.11: select the Payment Method, Save the Debtor once, close it, back to the Order."""
+        tab = self._contact_tab()
         self._combo(resolve(tab, "contact.payment"), payment_method, "Payment")
         self._save(tab, TITLES["contact"])
         self._close_clean(tab)  # the folder's Name is now the saved Debtor's title
+        self._contact_open = False
         self._back_to_order()
-        return ContactRow(customer_id, debtor.company, debtor.first_name, debtor.last_name, debtor.billing,
-                          None if same else debtor.delivery)
+        d = self._debtor
+        return ContactRow(self._contact_id, d.company, d.first_name, d.last_name, d.billing,
+                          None if d.same_addresses else d.delivery)
 
     # --- editor helpers ------------------------------------------------------------------------
     def _type(self, node, text: str, field: str, kind: str = "text") -> str:
@@ -479,10 +556,18 @@ class LiveDriver:
                      what=f"{title} closed")
 
     def _back_to_order(self) -> None:
-        """Return to the run's still-open Order (1.8, 2.12, 3.12)."""
+        """Return to the editor the detour started from: the still-open New Debtor while its payment
+        method is made (2.10.2, 2.10.6), otherwise the run's still-open Order (1.8, 2.12, 3.12)."""
+        win = self.win
+        if self._contact_open:
+            hits = [t for t in L.find_all(win, "TabItemControl") if (t.Name or "").lstrip("*") == TITLES["contact"]]
+            if len(hits) != 1:
+                raise L.NotFound(f"Debtor tab: {len(hits)} open")
+            L.tab_click(hits[0])
+            L.wait_until(lambda: _maybe(self._contact_tab), self.timeout, what="Debtor editor in front")
+            return
         if self._editor is None:
             return
-        win = self.win
         title = self._order_title or TITLES["order"]
         hits = [t for t in L.find_all(win, "TabItemControl") if (t.Name or "").lstrip("*") == title]
         if len(hits) != 1:
@@ -609,33 +694,17 @@ class LiveDriver:
 
     PRODUCT_COLUMNS = ["Item No.", "Name", "Price", "VAT"]
 
-    def find_products(self, sku: str) -> list[ProductRow]:
-        """3.3, read-only: Data › Products searched for the SKU (the same records Select a product
-        lists). Select a product itself can't be the existence check here: it takes the product and
-        adds a line as soon as its filter leaves one row (D-017)."""
-        if sku not in self._skus:
-            self._skus.append(sku)
-        rows = self._view_rows("nav.products", sku, self.PRODUCT_COLUMNS)
-        self._back_to_order()
-        out = []
-        for r in rows:
-            shown = r.cells["Item No."]
-            if not shown:
-                continue
-            price = re.search(r"\d[\d,]*\.\d\d", r.cells["Price"])
-            vat = re.search(r"\((\d+(?:\.\d+)?)", fix_percent(r.cells["VAT"]))
-            out.append(ProductRow(sku if fold_ocr(shown) == fold_ocr(sku) else shown, r.cells["Name"],
-                                  Decimal(price.group().replace(",", "")) if price else Decimal(-1),
-                                  Decimal(vat.group(1)) if vat else Decimal(-1)))
-        return out
-
     def create_product(self, item: LineItem) -> None:
         """3.7-3.11: New product; Item Number = SKU, Name = Description = item description, Price
         (gross) = unit net × (1 + VAT), cost price 0.00, the exact VAT, Stock 0.00; Save once."""
         from order_bot.flow.ensure import vat_name
 
         win = self.win
-        L.invoke(resolve(win, "toolbar.new_product"))  # 3.7
+        self._known_skus.add(item.sku)
+        # 3.7 "Click New product": the main toolbar's Product button. The left New panel's entry fails
+        # in 2.2.1 (callEditor error) when the Order editor or Data › VATs was last active, which is
+        # exactly the state after 3.4-3.6 (live, 2026-12-08; D-018)
+        L.invoke(resolve(win, "toolbar.new_product"))
         tab = L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, TITLES["product"])), self.timeout,
                            what="New product editor")
         self._type(resolve(tab, "product.item_number"), item.sku, "Item Number")
@@ -689,7 +758,9 @@ class LiveDriver:
         out = []
         for r in self._line_rows():
             c = r.cells
-            sku = next((s for s in self._skus if fold_ocr(s) == fold_ocr(c["Item No."])), c["Item No."])
+            # undo OCR swaps only when exactly one SKU of this order fits; two (ABC-10, ABC-1O) → as read
+            fits = [s for s in self._skus if fold_ocr(s) == fold_ocr(c["Item No."])]
+            sku = fits[0] if len(fits) == 1 else c["Item No."]
             try:
                 vat = re.search(r"\((\d+(?:\.\d+)?)", fix_percent(c["VAT"]))
                 out.append(LineRow(sku, _num(c["Qty."]), _num(c["U.Price"]), abs(_num(fix_percent(c["Discount"]))),
@@ -717,31 +788,44 @@ class LiveDriver:
             auto.SendKeys(f"{value.normalize():f}" + "{Enter}", interval=0.02, waitTime=0.5)
             auto.SendKeys("{Esc}", waitTime=0.4)
 
-    def add_line(self, sku: str) -> None:
-        """3.3 / 3.12: Select a product, the whole SKU pasted at once. One row left → Fakturama
-        takes it and closes the dialog; then the new line must carry this SKU. Several rows → click
-        the one exact row and OK. None, or several exact → Cancel and stop for review."""
+    def select_product(self, sku: str) -> str | None:
+        """3.2-3.3 / 3.12: Select a product from the Order, the whole SKU pasted at once.
+        2.2.1 takes a lone result by itself (closes the dialog and adds the line), so what got added
+        is read from the Items grid afterwards and returned; the step checks it is this SKU (D-017).
+        Several rows: the one exact row is clicked, OK. No exact row: Cancel, None."""
         from order_bot.flow.engine import ManualReview
 
         if sku not in self._skus:
             self._skus.append(sku)
-        before = sum(1 for ln in self.lines() if ln.sku == sku)
+        before = [ln.sku for ln in self.lines()]
         dlg = self._open_selector("editor.items_picker", "dialog.select_product")
         L.paste_text(resolve(dlg, "dialog.search"), sku)
         time.sleep(1.0)
         if _exists(dlg):
             rows = self._search_rows(dlg, self.PRODUCT_COLUMNS)
             hits = [r for r in rows if fold_ocr(r.cells["Item No."]) == fold_ocr(sku)]
-            if len(hits) != 1:
+            if not hits:
+                self._close(dlg, "dialog.cancel")  # 3.3: no exact SKU → Cancel, creation branch
+                return None
+            if len(hits) > 1:
                 self._close(dlg, "dialog.cancel")
-                raise ManualReview(f"{sku} is not shown once in Select a product", {"sku": sku, "rows": len(hits)})
+                raise ManualReview(f"{len(hits)} products with SKU {sku} in Select a product", {"sku": sku})
+            self._known_skus |= {r.cells["Item No."].strip() for r in rows if r is not hits[0] and r.cells["Item No."].strip()}
             click_row(hits[0])
             self._close(dlg, "dialog.ok")
         L._auto().SendKeys("{Esc}", waitTime=0.4)  # Fakturama opens the new line's Qty. for editing
-        after = sum(1 for ln in self.lines() if ln.sku == sku)
-        if after != before + 1:
-            raise ManualReview(f"adding {sku} did not add one line with that SKU",
+        after = [ln.sku for ln in self.lines()]
+        added = list(after)
+        for old in before:
+            if old in added:
+                added.remove(old)
+        if len(added) != 1:
+            raise ManualReview("Select a product did not add exactly one line",
                                {"sku": sku, "lines_before": before, "lines_after": after})
+        return added[0]
+
+    def known_skus(self) -> set[str]:
+        return set(self._known_skus)
 
     def totals(self) -> dict[str, str]:
         win = self.win

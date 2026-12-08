@@ -147,7 +147,7 @@ def ensure_debtor_selected(ctx: Ctx) -> None:
         if similar:
             raise ManualReview(f"{len(similar)} Debtor(s) with company {d.company!r} differ in name, ZIP or "
                                "city; not creating a near-duplicate", {"contact_ids": [c.contact_id for c in similar]})
-        contact = _drv(ctx).create_contact(d, ctx["order"].payment.method)
+        contact = create_debtor(ctx)
         ctx["created"] = ctx.get("created", []) + [f"contact {contact.contact_id}"]
     _drv(ctx).select_contact(contact.contact_id)
     shown = _drv(ctx).selected_contact()
@@ -157,59 +157,116 @@ def ensure_debtor_selected(ctx: Ctx) -> None:
                            {"contact_id": contact.contact_id})
 
 
-# --- master data: payment method, VAT, products --------------------------------------------------
+def create_debtor(ctx: Ctx) -> ContactRow:
+    """2.5-2.11: New Contact from the left panel; fields, addresses (D-004), Miscellaneous; then the
+    Payment tab. When the exact Payment Method isn't in its list, the Debtor editor stays open while
+    Data › terms of payment is searched and, if no exact row exists, the method is created there
+    (2.10.1-2.10.6); then back to the Debtor, select it, Save once."""
+    order: Order = ctx["order"]
+    drv = _drv(ctx)
+    drv.start_contact(order.debtor)
+    method = order.payment.method
+    offered = drv.contact_payment_methods().count(method)
+    if offered > 1:
+        raise ManualReview(f"the Debtor's Payment list shows {method!r} {offered} times; not choosing one", {})
+    if not offered:
+        if not payment_method_exists(ctx):
+            drv.create_payment_method(method, order.payment.payment_code)
+            ctx["created"] = ctx.get("created", []) + [f"payment method {method}"]
+        if method not in drv.contact_payment_methods():
+            # 2.2.1 fills the Debtor's Payment list when the editor opens, so a method made while it
+            # is open isn't offered (D-026): close it unsaved, open New Contact again, refill.
+            drv.discard_contact()
+            drv.start_contact(order.debtor)
+    return drv.finish_contact(method)
 
-def payment_method_ok(ctx: Ctx) -> bool:
-    """2.10.2: one exact row → reuse it; several → stop for review."""
+
+def payment_method_exists(ctx: Ctx) -> bool:
+    """2.10.2: one exact row → reuse it; several exact rows → stop for review."""
     method = ctx["order"].payment.method
     return _one([m for m in _drv(ctx).payment_methods(method) if m == method], f"payment methods named {method!r}") is not None
 
 
-def ensure_payment_method(ctx: Ctx) -> None:
-    pay = ctx["order"].payment
-    _drv(ctx).create_payment_method(pay.method, pay.payment_code)
-
+# --- stage 3: per item, in source order: select or create the Product, then complete the line ----
 
 def vat_name(rate: Decimal) -> str:
     """3.4: "VAT" followed by the percentage, e.g. VAT 19%."""
     return f"VAT {rate.normalize():f}%"
 
 
-def ensure_vat(rate: Decimal) -> tuple:
+def vat_exists(ctx: Ctx, rate: Decimal) -> bool:
+    """3.5: reuse one row only when Name, Value and code S all match; any conflict stops."""
     name = vat_name(rate)
+    row = _one([v for v in _drv(ctx).vats() if v.name == name], f"VATs named {name!r}")
+    if row is None:
+        return False
+    if row.value != rate:
+        raise ManualReview(f"{name} exists with value {row.value}%", {"name": name, "value": str(row.value)})
+    code = _drv(ctx).vat_code(name)
+    if code != "S":
+        raise ManualReview(f"{name} exists with VAT code {code!r}, not S (Standard rate)", {"name": name, "code": code})
+    return True
 
-    def ok(ctx: Ctx) -> bool:
-        """3.5: reuse one row only when Name, Value and code S all match; any conflict stops."""
-        row = _one([v for v in _drv(ctx).vats() if v.name == name], f"VATs named {name!r}")
-        if row is None:
-            return False
-        if row.value != rate:
-            raise ManualReview(f"{name} exists with value {row.value}%", {"name": name, "value": str(row.value)})
-        code = _drv(ctx).vat_code(name)
-        if code != "S":
-            raise ManualReview(f"{name} exists with VAT code {code!r}, not S (Standard rate)", {"name": name, "code": code})
+
+def _other_skus_alike(ctx: Ctx, sku: str) -> list[str]:
+    """Other SKUs, known as typed text (this order's items, products the driver created or saw as
+    separate rows), that equal `sku` up to O/0 and I/1: then a tolerant match can't tell them apart."""
+    known = {it.sku for it in ctx["order"].items} | set(_drv(ctx).known_skus())
+    return sorted(k for k in known if k != sku and same_no(k, sku))
+
+
+def sku_matches(ctx: Ctx, read: str | None, sku: str) -> bool:
+    """D-027: a SKU read by OCR is `sku` if it is exactly `sku`, or equal up to O/0 and I/1 swaps
+    when no other known SKU is equal the same way. Ambiguous → manual review, never a guess."""
+    if read is None:
+        return False
+    if read.strip() == sku:
         return True
+    if not same_no(read, sku):
+        return False
+    alike = _other_skus_alike(ctx, sku)
+    if alike:
+        raise ManualReview(f"{read!r} could be {sku!r} or {', '.join(map(repr, alike))} (O/0, I/1 look alike); "
+                           f"not choosing one", {"read": read, "sku": sku, "alike": alike})
+    return True
 
-    def act(ctx: Ctx) -> None:
-        _drv(ctx).create_vat(rate)  # 3.4-3.6: "VAT {rate}%", code S
 
-    return ok, act
+def _line_for(ctx: Ctx, sku: str):
+    # the Items grid is read by OCR: an exact SKU first, else one equal up to O/0 and I/1 if unambiguous
+    lines = _drv(ctx).lines()
+    exact = [ln for ln in lines if ln.sku.strip() == sku]
+    if exact:
+        return _one(exact, f"lines with SKU {sku}")
+    return _one([ln for ln in lines if sku_matches(ctx, ln.sku, sku)], f"lines with SKU {sku}")
 
 
 def ensure_product(item: LineItem) -> tuple:
     def ok(ctx: Ctx) -> bool:
-        exact = [p for p in _drv(ctx).find_products(item.sku) if p.sku == item.sku]
-        return _one(exact, f"products with SKU {item.sku}") is not None
+        """Already done when the Order has this SKU's line (a re-run)."""
+        return _line_for(ctx, item.sku) is not None
 
     def act(ctx: Ctx) -> None:
-        _drv(ctx).create_product(item)  # 3.7-3.12: gross price = unit net × (1 + VAT)
+        drv = _drv(ctx)
+        added = drv.select_product(item.sku)  # 3.2-3.3: the Order's selector is the existence check
+        if added is None:  # no exact SKU: Cancel was clicked; create it (3.4-3.11)
+            if not vat_exists(ctx, item.vat_pct):  # 3.4-3.5, before New product (3.7)
+                drv.create_vat(item.vat_pct)  # 3.6
+                ctx["created"] = ctx.get("created", []) + [f"VAT {item.vat_pct}%"]
+            drv.create_product(item)
+            ctx["created"] = ctx.get("created", []) + [f"product {item.sku}"]
+            added = drv.select_product(item.sku)  # 3.12: reselect from the still-open Order
+            if added is None:
+                raise ManualReview(f"{item.sku} not found in Select a product after creating it", {"sku": item.sku})
+        if not sku_matches(ctx, added, item.sku):
+            raise ManualReview(f"Select a product added {added!r}, not {item.sku!r}; the Order is left unsaved",
+                               {"sku": item.sku, "added": added})
 
     return ok, act
 
 
 def ensure_line(item: LineItem) -> tuple:
     def ok(ctx: Ctx) -> bool:
-        line = _one([ln for ln in _drv(ctx).lines() if ln.sku == item.sku], f"lines with SKU {item.sku}")
+        line = _line_for(ctx, item.sku)
         if not (line and line.quantity == item.quantity and line.unit_net == item.unit_net
                 and line.discount_pct == item.discount_pct):
             return False
@@ -223,8 +280,8 @@ def ensure_line(item: LineItem) -> tuple:
         return True
 
     def act(ctx: Ctx) -> None:
-        if not any(ln.sku == item.sku for ln in _drv(ctx).lines()):
-            _drv(ctx).add_line(item.sku)
+        if _line_for(ctx, item.sku) is None:
+            raise ManualReview(f"no line for {item.sku}: its Product step didn't add one", {"sku": item.sku})
         _drv(ctx).set_line(item.sku, item.quantity, item.unit_net, item.discount_pct)
 
     return ok, act
@@ -338,23 +395,19 @@ def build_steps(order: Order) -> list[Step]:
              target=f"Order editor for {order.external_ref}", observe=lambda c: c.get("order_no")),
         Step("ensure_order_header", ensure_order_header, check=header_ok, brief_ref="1.5-1.7",
              target="date, Cust.Ref., Net", observe=_header_now),
-        Step("ensure_payment_method", ensure_payment_method, check=payment_method_ok, retries=0,
-             brief_ref="2.10.4", target=order.payment.method),
         Step("ensure_debtor_selected", ensure_debtor_selected, check=debtor_ok, retries=0, brief_ref="2.1-2.13",
+             timeout=300,  # live: a new Debtor, its payment method and the reopen (D-026) take ~1.5 min
              target=order.debtor.company,
              observe=lambda c: (s := _drv(c).selected_contact()) and f"{s.contact_id}: {s.company}"),
     ]
-    for rate in sorted({i.vat_pct for i in order.items}):
-        ok, act = ensure_vat(rate)
-        steps.append(Step(f"ensure_vat_{rate}", act, check=ok, retries=0, brief_ref="3.4-3.6", target=f"VAT {rate}%"))
-    for n, item in enumerate(order.items, start=1):
+    for n, item in enumerate(order.items, start=1):  # 3.1 / 3.17: one item at a time, in source order
         ok, act = ensure_product(item)
-        steps.append(Step(f"ensure_product_{n}", act, check=ok, retries=0, brief_ref="3.2-3.12", target=item.sku))
-    for n, item in enumerate(order.items, start=1):
+        steps.append(Step(f"ensure_product_{n}", act, check=ok, retries=0, brief_ref="3.2-3.12", timeout=300,
+                          target=f"{item.sku} (VAT {item.vat_pct}% if created)"))
         ok, act = ensure_line(item)
         steps.append(Step(f"ensure_line_{n}", act, check=ok, brief_ref="3.13-3.16",
                           target=f"{item.sku} × {item.quantity} @ {item.unit_net} −{item.discount_pct}%",
-                          observe=lambda c, s=item.sku: [str(ln) for ln in _drv(c).lines() if ln.sku == s]))
+                          observe=lambda c, s=item.sku: [str(ln) for ln in _drv(c).lines() if same_no(ln.sku, s)]))
     steps += [
         Step("check_order_totals", check_totals, writes=False, retries=0, brief_ref="4.1-4.3",
              target="VAT and Total = source", observe=lambda c: _drv(c).totals()),

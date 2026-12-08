@@ -51,10 +51,12 @@ LOCATORS: dict[str, Loc] = {
     "toolbar.new_order": Loc("name", "ButtonControl", "Create: New Order"),
     "toolbar.new_invoice": Loc("name", "ButtonControl", "Create: New Invoice", note="not used: the brief wants a follow-up Invoice"),
     "toolbar.save": Loc("name", "ButtonControl", "Save the current contents"),
-    "toolbar.new_contact": Loc("name", "SplitButtonControl", "Create a new contact"),
     "toolbar.new_product": Loc("toolbar", "ButtonControl", "Create a new product",
-                               note="Data › Products has a second button with this name; the left panel's "
-                                    "New product fails in 2.2.1 while that view is open (callEditor error)"),
+                               note="3.7 New product. Data › Products has a second button with this name. The left "
+                                    "panel's New product fails in 2.2.1 after the Order editor or Data › VATs was "
+                                    "active (callEditor error, D-018)"),
+    "toolbar.new_contact": Loc("name", "SplitButtonControl", "Create a new contact",
+                               note="not used: the brief says New Contact in the left panel (nav.new_contact)"),
     # document editor: header
     "editor.number": Loc("label", "EditControl", "No.", screen="order_editor"),
     "editor.date": Loc("label", "EditControl", "Date", screen="order_editor"),
@@ -91,6 +93,8 @@ LOCATORS: dict[str, Loc] = {
                           note="NatTable: the largest pane with no input controls; OCR only (grid.py)"),
     "dialog.ok": Loc("name", "ButtonControl", "OK", screen="select_dialog"),
     "dialog.cancel": Loc("name", "ButtonControl", "Cancel", screen="select_dialog"),
+    "dialog.save_parts": Loc("name", "WindowControl", "Save Parts",
+                             note="shown when a changed editor is closed; one checkbox row per editor (D-026)"),
     "dialog.information": Loc("name", "WindowControl", "Information",
                               note="'<customer> has already ordered n times': closed with its OK (D-023)"),
     # editor folder (the tab folder of the active editor)
@@ -99,6 +103,10 @@ LOCATORS: dict[str, Loc] = {
     "folder.restore": Loc("name", "ButtonControl", "Restore", screen="order_editor"),
     # left panel › Data, and the list views it opens (the view's pane is named like the entry)
     "nav.documents": Loc("name", "TextControl", "Documents"),
+    "nav.new_contact": Loc("name", "TextControl", "New Contact", note="left New panel (2.5)"),
+    "nav.new_product": Loc("name", "TextControl", "New product",
+                           note="not used: fails in 2.2.1 after the Order editor or Data › VATs was active "
+                                "(callEditor error); toolbar.new_product instead (D-018)"),
     "nav.payment_terms": Loc("name", "TextControl", "terms of payment"),
     "nav.vats": Loc("name", "TextControl", "VATs"),
     "nav.products": Loc("name", "TextControl", "Products"),

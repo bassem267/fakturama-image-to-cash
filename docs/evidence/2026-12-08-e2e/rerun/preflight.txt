@@ -3,7 +3,7 @@ OK    version            2.2.1.202611170817 at <work>\setup\fakturama\app\Faktur
 OK    foreground         in front: 'Fakturama - <work>\\setup\\fakturama-data'
 OK    no_dialog          none open
 OK    dpi                192 dpi (200% scaling); locators don't depend on it
-SKIP  currency           no document editor open: open any Order to check the currency
-SKIP  date_format        no document editor open
+OK    currency           totals shown as '€678.30'
+OK    date_format        '14 Jul 2026' = %d %b %Y
 
 Ready: every check passed.

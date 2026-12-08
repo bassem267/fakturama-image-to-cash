@@ -229,6 +229,17 @@ def type_text(node: Node, text: str) -> str:
     return get_value(node)
 
 
+def combo_items(node: Node) -> list[str]:
+    """The names a combo's drop-down lists (expanded and collapsed again; nothing is selected)."""
+    ec = node.GetExpandCollapsePattern()
+    ec.Expand()
+    time.sleep(0.4)
+    try:
+        return [(n.Name or "").strip() for n in walk(node, 4) if n.ControlTypeName == "ListItemControl"]
+    finally:
+        ec.Collapse()
+
+
 def select_combo(node: Node, item: str, max_steps: int = 400) -> str:
     """Choose a combo item so SWT sees a selection event: select it through UIA, then nudge with
     the keyboard (Down/Up or Up/Down) so the widget fires its event; returns the value shown."""

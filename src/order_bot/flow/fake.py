@@ -16,6 +16,10 @@ from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, P
 from order_bot.models import Debtor, LineItem, money
 
 
+
+def _fold(text: str) -> str:
+    return text.strip().upper().translate(str.maketrans("OIL|", "0111"))
+
 class SimulatedCrash(BaseException):
     """BaseException, like a killed process: the engine doesn't catch it."""
 
@@ -41,6 +45,7 @@ class FakeFakturama:
         self.symbol = currency_symbol
         self.crash_on = crash_on
         self.calls: dict[str, int] = {}
+        self.seen_skus: set[str] = set()
         self.ed: dict | None = None  # the editor in front
 
     # --- helpers -------------------------------------------------------------------------------
@@ -130,11 +135,29 @@ class FakeFakturama:
     def find_contacts(self, company: str) -> list[ContactRow]:
         return [c for c in self.db.contacts if company.lower() in c.company.lower()]
 
-    def create_contact(self, debtor: Debtor, payment_method: str) -> ContactRow:
-        c = ContactRow(str(next(self.db.counters["contact"])), debtor.company, debtor.first_name, debtor.last_name,
-                       debtor.billing, None if debtor.same_addresses else debtor.delivery)
+    def start_contact(self, debtor: Debtor) -> None:
+        self.draft = debtor  # the New Debtor editor (lost on a crash, like any unsaved editor)
+        self.draft_methods = list(self.db.payment_methods)  # like 2.2.1: the list is filled when it opens
+        self._called("start_contact")
+
+    def contact_payment_methods(self) -> list[str]:
+        return list(self.draft_methods)
+
+    def discard_contact(self) -> None:
+        self.draft = None
+        self._called("discard_contact")
+
+    def finish_contact(self, payment_method: str) -> ContactRow:
+        from order_bot.flow.engine import ManualReview
+
+        if payment_method not in self.draft_methods:
+            raise ManualReview(f"{payment_method!r} is not in the Debtor's Payment list", {})
+        d = self.draft
+        c = ContactRow(str(next(self.db.counters["contact"])), d.company, d.first_name, d.last_name,
+                       d.billing, None if d.same_addresses else d.delivery)
         self.db.contacts.append(c)
-        self._called("create_contact")
+        self.draft = None
+        self._called("finish_contact")
         return c
 
     def select_contact(self, contact_id: str) -> None:
@@ -159,22 +182,44 @@ class FakeFakturama:
 
         self.db.vats.append((VatRow(vat_name(rate), rate), "S"))
 
-    def find_products(self, sku: str) -> list[ProductRow]:
-        return [p for p in self.db.products if sku.lower() in p.sku.lower()]
 
     def create_product(self, item: LineItem) -> None:
         self.db.products.append(ProductRow(item.sku, item.description, item.product_gross_price, item.vat_pct))
+        self.seen_skus.add(item.sku)
         self._called("create_product")
 
     # --- lines ---------------------------------------------------------------------------------
     def lines(self) -> list[LineRow]:
         return list(self._need_editor()["lines"])
 
-    def add_line(self, sku: str) -> None:
+    def select_product(self, sku: str) -> str | None:
+        """Like 2.2.1: the search filters by substring; one row left is taken at once (even if it
+        isn't the exact SKU); several rows → the exact one is picked; none → Cancel."""
+        from order_bot.flow.engine import ManualReview
+
+        # the live driver reads the rows by OCR and compares them up to O/0 and I/1 (fold), so the
+        # fake lists what the bot would see, not only Fakturama's own text filter
+        shown = [p for p in self.db.products if _fold(sku) in _fold(p.sku)]
+        self.seen_skus |= {p.sku for p in shown}
+        exact = [p for p in shown if p.sku == sku]
+        if len(shown) == 1:
+            p = shown[0]
+        elif len(exact) == 1:
+            p = exact[0]
+        elif len(exact) > 1:
+            raise ManualReview(f"{len(exact)} products with SKU {sku}", {"sku": sku})
+        else:
+            return None
+        self._add_line(p)
+        return p.sku
+
+    def known_skus(self) -> set[str]:
+        return set(self.seen_skus)
+
+    def _add_line(self, p: ProductRow) -> None:
         e = self._need_editor()
-        p = next(p for p in self.db.products if p.sku == sku)
         net = money(p.gross_price / (1 + p.vat_pct / 100))
-        e["lines"].append(LineRow(sku, Decimal(1), net, Decimal(0)))
+        e["lines"].append(LineRow(p.sku, Decimal(1), net, Decimal(0)))
         e["dirty"] = True
 
     def set_line(self, sku: str, quantity: Decimal, unit_net: Decimal, discount_pct: Decimal) -> None:

@@ -22,46 +22,47 @@ CAPTION_BG = (18, 53, 36)  # dark green bar
 # name: (source screenshot, caption, [(box, label, label_xy)]), in preview coordinates
 SHOTS = {
     "1-order-and-debtor": (
-        "04-ensure_debtor_selected.png",
-        "Stages 1-2: New Order header set and read back; the Debtor picked as one exact row; "
-        "payment method checked in Data › terms of payment",
-        [((272, 119, 440, 139), "1.4 proposed No. kept", (250, 40)),
-         ((582, 119, 707, 139), "1.5 Date = order date", (470, 70)),
-         ((725, 119, 917, 139), "1.7 Net", (790, 70)),
-         ((298, 172, 629, 189), "1.6 Cust.Ref.", (660, 165)),
-         ((300, 209, 614, 248), "2.3 exact Debtor selected, addresses checked (2.4)", (640, 290)),
-         ((270, 510, 752, 528), "2.10 Bank Transfer = Credit transfer, 0 / 0 / 0", (420, 580))]),
+        "03-ensure_debtor_selected.png",
+        "Stages 1-2: header set and read back; the Debtor created with its payment method set "
+        "inside it (D-022), then picked as one exact row",
+        [((276, 121, 437, 137), "1.4 proposed No. kept", (330, 40)),
+         ((584, 121, 706, 137), "1.5 Date = order date", (470, 70)),
+         ((727, 121, 914, 137), "1.7 Net", (800, 70)),
+         ((300, 173, 627, 188), "1.6 Cust.Ref.", (660, 160)),
+         ((302, 210, 610, 246), "2.3 exact Debtor selected, addresses checked (2.4)", (640, 300)),
+         ((272, 512, 750, 527), "2.10.2 Bank Transfer exists: 0 / 0 / 0", (420, 580))]),
     "2-product": (
-        "06-ensure_product_1.png",
-        "Stage 3: VAT 19% (code S) and product CHR-ERG-01 created, then found by exact SKU in "
-        "Data › Products (D-017)",
-        [((1060, 471, 1184, 489), "3.3 exact SKU search", (880, 410)),
-         ((270, 510, 752, 528), "3.9 gross 297.50 = 250.00 × 1.19; 3.10 VAT 19%", (330, 590))]),
+        "04-ensure_product_1.png",
+        "Stage 3: the Select a product dialog checked first (D-017); CHR-ERG-01 created with "
+        "VAT 19% (code S), then added through the selector",
+        [((388, 309, 466, 323), "3.3 exact SKU", (330, 400)),
+         ((707, 309, 786, 323), "3.10 VAT 19%", (620, 400)),
+         ((978, 594, 1172, 608), "3.9 gross 297.50 = 250.00 x 1.19", (720, 640))]),
     "3-lines-and-totals": (
-        "09-ensure_line_2.png",
+        "07-ensure_line_2.png",
         "Stages 3-4: both lines read cell by cell by OCR inside the grid's UIA rectangle; "
         "totals compared with the source before Save",
-        [((276, 307, 1027, 340), "3.13-3.16 Qty., U.Price, Discount; Price = qty × price × (1 − disc)",
+        [((276, 309, 1027, 339), "3.13-3.16 Qty., U.Price, Discount; Price = qty x price x (1 - disc)",
           (330, 420)),
-         ((978, 514, 1174, 610), "4.3 570.00 / 108.30 / 678.30 = source", (660, 640))]),
+         ((974, 515, 1172, 608), "4.3 570.00 / 108.30 / 678.30 = source", (560, 660))]),
     "4-order-saved": (
-        "11-ensure_order_saved.png",
+        "09-ensure_order_saved.png",
         "Stage 4: Order saved once as PO000001 and checked in Data › Documents; "
         "the follow-up Invoice comes from the Order, not the toolbar",
-        [((328, 93, 392, 108), "4.4 saved: PO000001", (420, 140)),
-         ((490, 510, 1092, 528), "4.5 one Order row: 14 Jul 2026, WEB-2026-0714-A17, open, €678.30", (420, 590)),
-         ((975, 234, 1012, 276), "4.6 follow-up Invoice", (1000, 300))]),
+        [((330, 94, 378, 107), "4.4 saved: PO000001", (420, 140)),
+         ((492, 512, 1092, 527), "4.5 one Order row: 14 Jul 2026, WEB-2026-0714-A17, open, €678.30", (420, 590)),
+         ((978, 235, 1008, 276), "4.6 follow-up Invoice", (1000, 300))]),
     "5-invoice-paid": (
-        "13-ensure_invoice_payment.png",
+        "11-ensure_invoice_payment.png",
         "Stage 5: the linked New Invoice INV000001: copied fields checked, payment applied",
-        [((300, 172, 632, 276), "5.1 Cust.Ref. and addresses copied from the Order", (660, 290)),
-         ((246, 402, 573, 420), "5.3 paid, Bank Transfer, at 18 Jul 2026, Value €678.30", (300, 445))]),
+        [((302, 173, 627, 276), "5.1 Cust.Ref. and addresses copied from the Order", (660, 300)),
+         ((248, 403, 572, 419), "5.3 paid, Bank Transfer, at 18 Jul 2026, Value €678.30", (300, 450))]),
     "6-final-check": (
-        "15-final_check.png",
+        "13-final_check.png",
         "Final check (5.5): the Invoice saved and paid in Data › Documents; the Order stays open "
         "(previous screenshot)",
-        [((393, 93, 460, 108), "5.4 saved once: INV000001", (480, 140)),
-         ((490, 510, 1092, 528), "5.5 Invoice row: paid, €678.30", (560, 590))]),
+        [((395, 94, 448, 107), "5.4 saved once: INV000001", (480, 140)),
+         ((492, 512, 1092, 527), "5.5 Invoice row: paid, €678.30", (560, 590))]),
 }
 
 

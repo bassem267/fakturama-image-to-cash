@@ -46,7 +46,7 @@ def test_second_run_changes_nothing(sample_order, tmp_path):
     assert "ensure_order_saved" in ctx["_already_satisfied"] and "ensure_invoice_saved" in ctx["_already_satisfied"]
 
 
-@pytest.mark.parametrize("crash", [("create_contact", 1), ("create_product", 2), ("save", 1),
+@pytest.mark.parametrize("crash", [("finish_contact", 1), ("create_product", 1), ("create_product", 2), ("save", 1),
                                    ("create_follow_up_invoice", 1), ("save", 2)])
 def test_crash_anywhere_then_rerun_finishes_without_duplicates(sample_order, tmp_path, crash):
     db = FakeDb()
@@ -68,8 +68,8 @@ def test_prepopulated_database_reuses_master_data(sample_order, tmp_path):
     fake = FakeFakturama(db)
     result, ctx = run(sample_order, fake, tmp_path)
     assert result.outcome is Outcome.OK
-    assert len(db.contacts) == 1 and len(db.products) == 2 and "create_contact" not in fake.calls
-    assert {"ensure_payment_method", "ensure_product_1", "ensure_product_2", "ensure_vat_19"} <= set(ctx["_already_satisfied"])
+    assert len(db.contacts) == 1 and len(db.products) == 2 and "finish_contact" not in fake.calls
+    assert "create_product" not in fake.calls and len(db.vats) == 2 and db.payment_methods == ["Bank Transfer"]
 
 
 def test_two_exact_debtors_stop_for_review(sample_order, tmp_path):
@@ -144,22 +144,120 @@ def test_vat_with_conflicting_value_stops(sample_order, tmp_path):
     db = FakeDb()
     db.vats.append((VatRow("VAT 19%", Decimal(16)), "S"))
     result, _ = run(sample_order, FakeFakturama(db), tmp_path)
-    assert result.stopped_at == "ensure_vat_19" and "value" in result.reason
+    assert result.stopped_at == "ensure_product_1" and "value" in result.reason
 
 
 def test_vat_with_other_code_stops(sample_order, tmp_path):
     db = FakeDb()
     db.vats.append((VatRow("VAT 19%", Decimal(19)), "AE"))
     result, _ = run(sample_order, FakeFakturama(db), tmp_path)
-    assert result.stopped_at == "ensure_vat_19" and "code" in result.reason
+    assert result.stopped_at == "ensure_product_1" and "code" in result.reason
 
 
 def test_two_payment_methods_with_one_name_stop(sample_order, tmp_path):
     result, _ = run(sample_order, FakeFakturama(FakeDb(payment_methods=["Bank Transfer", "Bank Transfer"])), tmp_path)
-    assert result.stopped_at == "ensure_payment_method"
+    assert result.stopped_at == "ensure_debtor_selected" and "2 times" in result.reason
+
+
+def test_payment_method_created_while_the_debtor_is_open(sample_order, tmp_path):
+    """2.10: missing from the Debtor's Payment list → searched and created, then selected; the
+    Debtor is saved once, after that."""
+    fake = FakeFakturama()
+    order_of_calls = []
+    for name in ("start_contact", "payment_methods", "create_payment_method", "finish_contact"):
+        orig = getattr(fake, name)
+        setattr(fake, name, lambda *a, _o=orig, _n=name: (order_of_calls.append(_n), _o(*a))[1])
+    result, _ = run(sample_order, fake, tmp_path)
+    assert result.outcome is Outcome.OK
+    # the open Debtor's list doesn't show the new method (D-026): reopened once, saved once
+    assert order_of_calls == ["start_contact", "payment_methods", "create_payment_method", "start_contact",
+                              "finish_contact"]
+    assert fake.calls["discard_contact"] == 1 and fake.calls["finish_contact"] == 1
+
+
+def test_existing_payment_method_is_selected_not_created(sample_order, tmp_path):
+    db = FakeDb(payment_methods=["Bank Transfer"])
+    fake = FakeFakturama(db)
+    result, _ = run(sample_order, fake, tmp_path)
+    assert result.outcome is Outcome.OK and db.payment_methods == ["Bank Transfer"]
+    assert "discard_contact" not in fake.calls
+
+
+def test_vat_is_only_checked_when_a_product_must_be_created(sample_order, tmp_path):
+    """3.4: Data › VATs is opened only on the creation branch."""
+    db = FakeDb()
+    for item in sample_order.items:
+        db.products.append(ProductRow(item.sku, item.description, item.product_gross_price, item.vat_pct))
+    db.vats.append((VatRow("VAT 19%", Decimal(16)), "S"))  # would stop the run if it were checked
+    fake = FakeFakturama(db)
+    result, _ = run(sample_order, fake, tmp_path)
+    assert result.outcome is Outcome.OK and "create_product" not in fake.calls
+
+
+def test_selector_auto_picking_another_product_stops(sample_order, tmp_path):
+    """2.2.1 takes a lone search result at once: if that isn't the exact SKU, stop (Order unsaved)."""
+    db = FakeDb()
+    db.products.append(ProductRow("CHR-ERG-01X", "Other chair", Decimal("100.00"), Decimal(19)))
+    result, _ = run(sample_order, FakeFakturama(db), tmp_path)
+    assert result.stopped_at == "ensure_product_1" and "CHR-ERG-01X" in result.reason
+    assert not any(d["kind"] == "Order" for d in db.documents)
 
 
 def test_vat_name_format():
     from order_bot.flow.ensure import vat_name
 
     assert vat_name(Decimal("19")) == "VAT 19%" and vat_name(Decimal("7.50")) == "VAT 7.5%"
+
+
+def test_line_check_tolerates_ocr_letter_swaps_in_the_sku(sample_order, tmp_path):
+    """A re-run reads the saved lines by OCR before any SKU is known to the driver ('CHR-ERG-OI'):
+    the line still counts as there, so no second line is added (live re-run, 2026-12-08)."""
+    from dataclasses import replace as dc_replace
+
+    db = FakeDb()
+    run(sample_order, FakeFakturama(db), tmp_path, "first")
+
+    class OcrFake(FakeFakturama):
+        def lines(self):
+            return [dc_replace(ln, sku=ln.sku.replace("01", "OI")) for ln in super().lines()]
+
+    fake = OcrFake(db)
+    result, _ = run(sample_order, fake, tmp_path, "second")
+    assert result.outcome is Outcome.OK, result.reason
+    assert fake.calls.get("save", 0) == 0
+
+
+def _with_skus(order, *skus):
+    items = [it.model_copy(update={"sku": s}) for it, s in zip(order.items, skus)]
+    return order.model_copy(update={"items": items})
+
+
+def test_lookalike_sku_of_an_existing_product_stops(sample_order, tmp_path):
+    """D-027: expected ABC-10, the selector's lone row is the existing ABC-1O. They are equal only up
+    to O/0, and ABC-1O is a known product, so the tolerant match is ambiguous: stop, Order unsaved."""
+    order = _with_skus(sample_order, "ABC-10", "MAT-DESK-02")
+    db = FakeDb()
+    db.products.append(ProductRow("ABC-1O", "Other chair", Decimal("100.00"), Decimal(19)))
+    result, _ = run(order, FakeFakturama(db), tmp_path)
+    assert result.stopped_at == "ensure_product_1"
+    assert "ABC-1O" in result.reason and "look alike" in result.reason
+    assert not any(d["kind"] == "Order" for d in db.documents)
+
+
+def test_exact_sku_is_preferred_over_a_lookalike(sample_order, tmp_path):
+    """Both ABC-10 and ABC-1O exist: the exact row is picked and the run goes through."""
+    order = _with_skus(sample_order, "ABC-10", "MAT-DESK-02")
+    db = FakeDb()
+    db.products += [ProductRow("ABC-1O", "Other chair", Decimal("100.00"), Decimal(19)),
+                    ProductRow("ABC-10", "Ergonomic chair", Decimal("297.50"), Decimal(19))]
+    result, _ = run(order, FakeFakturama(db), tmp_path)
+    assert result.outcome is Outcome.OK, result.reason
+    order_doc = next(d for d in db.documents if d["kind"] == "Order")
+    assert sorted(ln.sku for ln in order_doc["lines"]) == ["ABC-10", "MAT-DESK-02"]
+
+
+def test_order_with_two_lookalike_skus_stops_instead_of_reusing_a_line(sample_order, tmp_path):
+    """The order itself has ABC-10 and ABC-1O: the ABC-10 line must not count as ABC-1O's line."""
+    order = _with_skus(sample_order, "ABC-10", "ABC-1O")
+    result, _ = run(order, FakeFakturama(), tmp_path)
+    assert result.stopped_at == "ensure_product_2" and "look alike" in result.reason

@@ -52,14 +52,14 @@ def test_manual_review_is_not_retried(tmp_path):
 def test_save_and_create_steps_never_retry(sample_order):
     steps = {s.name: s for s in build_steps(sample_order)}
     for name in ("ensure_order_saved", "ensure_invoice_saved", "ensure_invoice_linked", "ensure_debtor_selected",
-                 "ensure_product_1", "ensure_vat_19"):
+                 "ensure_product_1"):
         assert steps[name].retries == 0, name
 
 
-def test_one_product_and_line_per_item_and_one_vat_per_rate(sample_order):
-    names = [s.name for s in build_steps(sample_order)]
-    assert names.count("ensure_product_1") == names.count("ensure_line_2") == 1
-    assert [n for n in names if n.startswith("ensure_vat_")] == ["ensure_vat_19"]
+def test_product_then_line_per_item_in_source_order(sample_order):
+    names = [s.name for s in build_steps(sample_order) if s.name.startswith(("ensure_product_", "ensure_line_"))]
+    assert names == ["ensure_product_1", "ensure_line_1", "ensure_product_2", "ensure_line_2"]  # 3.1, 3.17
+    assert not any(s.name.startswith(("ensure_vat_", "ensure_payment_method")) for s in build_steps(sample_order))
 
 
 def test_already_satisfied_step_does_nothing(tmp_path):
