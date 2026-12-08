@@ -12,6 +12,13 @@ dependencies = [
     "anthropic>=0.70",
     "pillow>=10",
     "uiautomation>=2.0.20; sys_platform == 'win32'",
+    # Windows OCR (Windows.Media.Ocr): free, offline image reading
+    "winrt-Windows.Media.Ocr>=3.2; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging>=3.2; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=3.2; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=3.2; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=3.2; sys_platform == 'win32'",
+    "winrt-Windows.Globalization>=3.2; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

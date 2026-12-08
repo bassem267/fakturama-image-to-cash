@@ -1,0 +1,30 @@
+=== Window: Select the address ===
+WindowControl Name="Select the address" AutomationId="" Class="#32770" Rect=(1100,216,2700,1316) Patterns=[LegacyIAccessible]
+  PaneControl Name="" AutomationId="68608" Class="SWT_Window0" Rect=(1113,274,2687,1304) Patterns=[LegacyIAccessible]
+    PaneControl Name="" AutomationId="68610" Class="SWT_Window0" Rect=(1113,274,2687,1206) Patterns=[LegacyIAccessible]
+      PaneControl Name="" AutomationId="68612" Class="SWT_Window0" Rect=(1113,274,2687,1206) Patterns=[LegacyIAccessible]
+        PaneControl Name="" AutomationId="68614" Class="SWT_Window0" Rect=(1113,274,2673,1206) Patterns=[LegacyIAccessible]
+          PaneControl Name="" AutomationId="68616" Class="SWT_Window0" Rect=(1113,274,2673,332) Patterns=[LegacyIAccessible]
+            PaneControl Name="" AutomationId="68618" Class="SWT_Window0" Rect=(2239,274,2645,332) Patterns=[LegacyIAccessible]
+              TextControl Name="Search:" AutomationId="68620" Class="Static" Rect=(2249,286,2325,318) Patterns=[LegacyIAccessible]
+              PaneControl Name="" AutomationId="68622" Class="SWT_Window0" Rect=(2335,284,2635,322) Patterns=[LegacyIAccessible]
+                EditControl Name="" AutomationId="68624" Class="Edit" Rect=(2335,284,2635,322) Patterns=[Value,LegacyIAccessible] Value=""
+                  ImageControl Name="" AutomationId="512" Class="Static" Rect=(2337,286,2369,320) Patterns=[LegacyIAccessible]
+          PaneControl Name="" AutomationId="68630" Class="SWT_Window0" Rect=(1113,342,2673,1206) Patterns=[LegacyIAccessible]
+            ScrollBarControl Name="Horizontal" AutomationId="NonClientHorizontalScrollBar" Class="" Rect=(1113,1172,2673,1206) Patterns=[LegacyIAccessible]
+              ButtonControl Name="Column left" AutomationId="UpButton" Class="" Rect=(1113,1172,1147,1206) Patterns=[Invoke,LegacyIAccessible]
+              ThumbControl Name="Position" AutomationId="ScrollbarThumb" Class="" Rect=(1147,1172,2374,1206) Patterns=[LegacyIAccessible]
+              ButtonControl Name="Page right" AutomationId="DownPageButton" Class="" Rect=(2374,1172,2639,1206) Patterns=[Invoke,LegacyIAccessible]
+              ButtonControl Name="Column right" AutomationId="DownButton" Class="" Rect=(2639,1172,2673,1206) Patterns=[Invoke,LegacyIAccessible]
+    PaneControl Name="" AutomationId="68632" Class="SWT_Window0" Rect=(1113,1206,2687,1304) Patterns=[LegacyIAccessible]
+      PaneControl Name="" AutomationId="68634" Class="SWT_Window0" Rect=(2197,1206,2687,1304) Patterns=[LegacyIAccessible]
+        ButtonControl Name="OK" AutomationId="68636" Class="Button" Rect=(2221,1234,2435,1276) Patterns=[Invoke,LegacyIAccessible]
+        ButtonControl Name="Cancel" AutomationId="68638" Class="Button" Rect=(2449,1234,2663,1276) Patterns=[Invoke,LegacyIAccessible]
+  TitleBarControl Name="" AutomationId="" Class="" Rect=(1145,219,2687,274) Patterns=[Value,LegacyIAccessible] Value="Select the address"
+    MenuBarControl Name="System" AutomationId="MenuBar" Class="" Rect=(1113,229,1157,273) Patterns=[LegacyIAccessible]
+      MenuItemControl Name="System" AutomationId="" Class="" Rect=(1113,229,1157,273) Patterns=[Invoke,ExpandCollapse,LegacyIAccessible]
+    ButtonControl Name="Minimise" AutomationId="" Class="" Rect=(2408,217,2502,274) Patterns=[Invoke,LegacyIAccessible]
+    ButtonControl Name="Maximise" AutomationId="" Class="" Rect=(2502,217,2594,274) Patterns=[Invoke,LegacyIAccessible]
+    ButtonControl Name="Close" AutomationId="" Class="" Rect=(2594,217,2688,274) Patterns=[Invoke,LegacyIAccessible]
+
+=== Counts: total=27, PaneControl=10, ButtonControl=8, WindowControl=1, TextControl=1, EditControl=1, ImageControl=1, ScrollBarControl=1, ThumbControl=1, TitleBarControl=1, MenuBarControl=1, MenuItemControl=1

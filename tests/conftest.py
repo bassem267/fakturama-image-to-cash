@@ -9,4 +9,4 @@ SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 @pytest.fixture
 def sample_order() -> Order:
-    return Order.model_validate_json((SAMPLES / "00-sample-order.json").read_text(encoding="utf-8"))
+    return Order.model_validate_json((SAMPLES / "00-sample-order.expected.json").read_text(encoding="utf-8"))

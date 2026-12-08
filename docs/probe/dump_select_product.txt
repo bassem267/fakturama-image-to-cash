@@ -1,0 +1,26 @@
+=== Window: Select a product ===
+WindowControl Name="Select a product" AutomationId="" Class="#32770" Rect=(1100,216,2700,1316) Patterns=[LegacyIAccessible]
+  PaneControl Name="" AutomationId="134144" Class="SWT_Window0" Rect=(1113,274,2687,1304) Patterns=[LegacyIAccessible]
+    PaneControl Name="" AutomationId="134168" Class="SWT_Window0" Rect=(1113,274,2687,1206) Patterns=[LegacyIAccessible]
+      PaneControl Name="" AutomationId="134170" Class="SWT_Window0" Rect=(1113,274,2687,1206) Patterns=[LegacyIAccessible]
+        PaneControl Name="" AutomationId="134146" Class="SWT_Window0" Rect=(1169,276,2685,1204) Patterns=[LegacyIAccessible]
+          PaneControl Name="" AutomationId="134148" Class="SWT_Window0" Rect=(1169,276,2685,334) Patterns=[LegacyIAccessible]
+            TextControl Name="" AutomationId="134150" Class="Static" Rect=(1439,294,1441,314) Patterns=[LegacyIAccessible]
+            PaneControl Name="" AutomationId="134166" Class="SWT_Window0" Rect=(2265,276,2671,334) Patterns=[LegacyIAccessible]
+              TextControl Name="Search:" AutomationId="134152" Class="Static" Rect=(2275,288,2351,320) Patterns=[LegacyIAccessible]
+              PaneControl Name="" AutomationId="134154" Class="SWT_Window0" Rect=(2361,286,2661,324) Patterns=[LegacyIAccessible]
+                EditControl Name="" AutomationId="134158" Class="Edit" Rect=(2361,286,2661,324) Patterns=[Value,LegacyIAccessible] Value=""
+                  ImageControl Name="" AutomationId="512" Class="Static" Rect=(2363,288,2395,322) Patterns=[LegacyIAccessible]
+          PaneControl Name="" AutomationId="134162" Class="SWT_Window0" Rect=(1169,344,2685,1204) Patterns=[LegacyIAccessible]
+    PaneControl Name="" AutomationId="134156" Class="SWT_Window0" Rect=(1113,1206,2687,1304) Patterns=[LegacyIAccessible]
+      PaneControl Name="" AutomationId="134176" Class="SWT_Window0" Rect=(2197,1206,2687,1304) Patterns=[LegacyIAccessible]
+        ButtonControl Name="OK" AutomationId="68644" Class="Button" Rect=(2221,1234,2435,1276) Patterns=[Invoke,LegacyIAccessible]
+        ButtonControl Name="Cancel" AutomationId="68646" Class="Button" Rect=(2449,1234,2663,1276) Patterns=[Invoke,LegacyIAccessible]
+  TitleBarControl Name="" AutomationId="" Class="" Rect=(1145,219,2687,274) Patterns=[Value,LegacyIAccessible] Value="Select a product"
+    MenuBarControl Name="System" AutomationId="MenuBar" Class="" Rect=(1113,229,1157,273) Patterns=[LegacyIAccessible]
+      MenuItemControl Name="System" AutomationId="" Class="" Rect=(1113,229,1157,273) Patterns=[Invoke,ExpandCollapse,LegacyIAccessible]
+    ButtonControl Name="Minimise" AutomationId="" Class="" Rect=(2408,217,2502,274) Patterns=[Invoke,LegacyIAccessible]
+    ButtonControl Name="Maximise" AutomationId="" Class="" Rect=(2502,217,2594,274) Patterns=[Invoke,LegacyIAccessible]
+    ButtonControl Name="Close" AutomationId="" Class="" Rect=(2594,217,2688,274) Patterns=[Invoke,LegacyIAccessible]
+
+=== Counts: total=23, PaneControl=10, ButtonControl=5, TextControl=2, WindowControl=1, EditControl=1, ImageControl=1, TitleBarControl=1, MenuBarControl=1, MenuItemControl=1
