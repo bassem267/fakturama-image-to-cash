@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets (keep a .env.example instead)
+.env
+.env.*
+!.env.example
+*.key
+secrets*
+
+# Installed software / installers
+setup/
+*.exe
+*.msi
+
+# Run output
+logs/
+screenshots/
+output/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
