@@ -1,9 +1,10 @@
 import re
 from datetime import datetime
+from typing import get_args
 
 from order_bot.audit import Masker, mask_email, mask_phone, mask_street, new_run_id, write_summary
 from order_bot.fakturama import doctor
-from order_bot.fakturama.locators import LOCATORS, resolve
+from order_bot.fakturama.locators import LOCATORS, Screen, Strategy, resolve
 from order_bot.flow.engine import Outcome, RunResult
 
 
@@ -57,5 +58,5 @@ def test_locator_map_resolves_on_a_fake_editor(fake_tree_editor):
 
 def test_every_locator_has_a_known_strategy_and_screen():
     for key, loc in LOCATORS.items():
-        assert loc.strategy in ("name", "label", "image_after_label", "grid", "window", "after", "toolbar"), key
-        assert loc.screen in ("main", "order_editor", "invoice_editor", "select_dialog"), key
+        assert loc.strategy in get_args(Strategy), key
+        assert loc.screen in get_args(Screen), key

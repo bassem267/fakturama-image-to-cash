@@ -203,6 +203,7 @@ class Runner:
                          before=before, after=after, outcome=outcome, reason=reason,
                          duration_ms=round((time.monotonic() - started) * 1000),
                          screenshot=self._shot(step.name) if outcome is Outcome.OK else None)
+                self._log_notes(step, ctx)
                 if outcome is Outcome.ALREADY:
                     ctx.setdefault("_already_satisfied", []).append(step.name)
                     continue
@@ -213,6 +214,13 @@ class Runner:
             return self._stop(result, None, "kill switch: interrupted with Ctrl+C")
         self.log(event="run_done", steps=len(result.steps_done), dry_run=self.dry_run)
         return result
+
+    def _log_notes(self, step: Step, ctx: Ctx) -> None:
+        """Messages the driver dismissed during the step (e.g. Fakturama's 'Information' box), one
+        log line each, so the run log shows every dialog the bot closed."""
+        notes = getattr(ctx.get("driver"), "notes", None)
+        while notes:
+            self.log(event="dialog_dismissed", step=step.name, text=notes.pop(0))
 
     def _observe(self, step: Step, ctx: Ctx) -> Any:
         if not step.observe:

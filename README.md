@@ -125,10 +125,27 @@ Each `run` writes `runs/<run_id>/`: `order.json` and `extraction.json` (full val
 - New product comes from the main toolbar, because the left panel's entry errors while Data › Products is open (D-018).
 - A known customer's "has already ordered n times" Information dialog is closed with OK and noted (D-023).
 
+## Screenshots
+The final live run, annotated (`docs/evidence/annotated/`, made by `tools/annotate_evidence.py` from `docs/evidence/2026-12-08-e2e/clean-run/`; the numbers are the brief's steps):
+
+| | |
+|---|---|
+| ![Stages 1-2](docs/evidence/annotated/1-order-and-debtor.png) | ![Stage 3](docs/evidence/annotated/2-product.png) |
+| ![Stages 3-4](docs/evidence/annotated/3-lines-and-totals.png) | ![Stage 4](docs/evidence/annotated/4-order-saved.png) |
+| ![Stage 5](docs/evidence/annotated/5-invoice-paid.png) | ![Final check](docs/evidence/annotated/6-final-check.png) |
+
 ## What's left
-- Items grids with more than ~12 lines aren't scrolled yet: such an order stops for manual review.
-- A few field names (e.g. "Name", "Create a new tax rate") are still inline in `fakturama/driver.py`; they belong in `locators.py`.
-- The driver's notes (dismissed dialogs) aren't written to `run.jsonl` yet.
+- **Long orders:** the Items grid is now read page by page through its own scrollbar (D-025, unit-tested; a 15-line order runs end to end in `--simulate`). It hasn't been run live on a 13+ line order yet.
 - OCR extraction is tuned on one layout (labelled fields, ruled items table); other layouts need Claude or new anchors.
 - Claude vision has not been run against the API (no credits).
 - Tested on one machine (Windows 11, 200 % scaling, English UI). Other scalings and languages need a `doctor` pass and probably new header names.
+- `doctor` checks the order editor, selector and main-window locators; the master-data editors' locators were checked in the live runs only (opening an editor just to check would leave a dirty tab).
+
+## If I had 3 more hours
+Draft answer to the brief's written question, most valuable first:
+1. **Prove the long-order path live.** Run a 15-line order through the real app (paging through the Items grid), and the unpaid and existing-Debtor variants; keep their runs as evidence next to the first.
+2. **Agree the three deviations from the brief** with the reviewer: Product existence read from Data › Products because Select a product auto-picks (D-017), payment method set up before the Debtor (D-022), toolbar New product (D-018). Each is a small switch in `ensure.py` if the answer is "follow the brief literally".
+3. **More image variants.** A handful of differently laid-out, photographed and skewed orders as fixtures, to measure the consensus extraction instead of trusting one sample, and gates tuned on what fails.
+4. **Run it as a service.** A job queue (one Fakturama per worker; a run is already resumable by Cust.Ref.), a small review UI over `manual_review.json` that lets a person fix a field and resume, and metrics per step (duration, retries, stops by reason) from `run.jsonl`.
+5. **Locator versioning.** Key `locators.py` by Fakturama version and UI language, and have `doctor` pick the map, so an update is a new map plus a `doctor` run rather than a code change.
+6. **Harden the grid reader.** Read NatTable cell values through keyboard copy where Fakturama allows it, and keep OCR as the check, to remove the O/0 and truncation handling.

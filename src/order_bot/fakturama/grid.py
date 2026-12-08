@@ -8,7 +8,11 @@ and upscaled. Whole-pane OCR was tried first and lost letters at cell borders ("
 "Company", the "First" of "First Name"); per-cell OCR reads them (live probe, 2026-12-08).
 
 Columns are matched by their header text, so a reordered or resized column still reads correctly.
-The pure parts (`find_lines`, `match_columns`, `fix_code`, `matches_shown`) are unit-tested.
+A grid longer than its pane is read page by page through the pane's own vertical scrollbar (UIA
+buttons "Page up"/"Page down", found by their fixed Win32 ids), overlapping pages merged.
+
+The pure parts (`find_lines`, `match_columns`, `fix_code`, `matches_shown`, `merge_pages`, and
+`read_all`/`scroll_to` over a fake pager) are unit-tested.
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ class Row:
     cells: dict[str, str]
     box: Box  # screen rectangle of the row: its centre is where to click to select it
     cell_boxes: dict[str, Box] | None = None  # screen rectangle of each wanted cell (to edit it)
+    page: int = 0  # read_all: which page it was read on; boxes are only valid while that page shows
 
     @property
     def center(self) -> tuple[int, int]:
@@ -312,3 +317,78 @@ def click_row(row: Row, double: bool = False) -> None:
         auto.Click(x, y, waitTime=0.5)
     else:
         L._auto().Click(x, y, waitTime=0.3)
+
+
+# --- grids longer than their pane -------------------------------------------------------------------
+
+PAGE_UP, PAGE_DOWN = "UpPageButton", "DownPageButton"  # Win32 scrollbar part ids (fixed, not runtime ids)
+MAX_PAGES = 50
+
+
+def merge_pages(acc: list[dict], page: list[dict]) -> list[dict]:
+    """The rows of `page` not already read: a page-down usually leaves a row or more of the previous
+    page in view, so the longest tail of `acc` that equals the head of `page` is dropped. An empty
+    result means the grid didn't move (the end). Two identical adjacent rows at a page edge would be
+    read as one: for item lines that means one SKU twice in a row, which ensure_line stops on anyway."""
+    for k in range(min(len(acc), len(page)), 0, -1):
+        if acc[-k:] == page[:k]:
+            return page[k:]
+    return page
+
+
+def page(pane, part: str) -> bool:
+    """Press the pane's vertical scrollbar part (PAGE_UP / PAGE_DOWN). False if the grid has no
+    vertical scrollbar, or the part isn't shown (Windows hides it when the thumb is at that end)."""
+    from order_bot.fakturama import locator as L
+
+    bars = [n for n in L.walk(pane) if n.ControlTypeName == "ScrollBarControl" and n.Name == "Vertical"]
+    if len(bars) != 1:
+        return False
+    parts = [c for c in bars[0].GetChildren() if c.AutomationId == part]
+    if len(parts) != 1:
+        return False
+    L.invoke(parts[0])
+    time.sleep(0.4)
+    return True
+
+
+def _to_top(pane, pager) -> None:
+    for _ in range(MAX_PAGES):
+        if not pager(pane, PAGE_UP):
+            return
+    raise LookupError(f"grid still scrolling up after {MAX_PAGES} pages")
+
+
+def read_all(pane, columns: list[str], read=read_stable, pager=page) -> list[Row]:
+    """Every row of the grid: from the top, one page at a time, until a page-down shows nothing new.
+    Rows keep the page they were read on (`Row.page`); to click one, use `scroll_to`."""
+    _to_top(pane, pager)
+    rows = read(pane, columns)
+    for n in range(1, MAX_PAGES + 1):
+        if not pager(pane, PAGE_DOWN):
+            return rows
+        shown = read(pane, columns)
+        fresh = merge_pages([r.cells for r in rows], [r.cells for r in shown])
+        if not fresh:
+            return rows
+        for r in shown[len(shown) - len(fresh):]:
+            r.page = n
+            rows.append(r)
+    raise LookupError(f"grid still scrolling down after {MAX_PAGES} pages")
+
+
+def scroll_to(pane, columns: list[str], want, read=read_stable, pager=page) -> Row:
+    """Bring the one row where `want(row)` holds into view and return it (boxes valid now). The
+    current view is tried first. LookupError if no row, or more than one, matches."""
+    rows = read(pane, columns)
+    hits = [r for r in rows if want(r)]
+    if not hits:
+        _to_top(pane, pager)
+        for _ in range(MAX_PAGES + 1):
+            rows = read(pane, columns)
+            hits = [r for r in rows if want(r)]
+            if hits or not pager(pane, PAGE_DOWN):
+                break
+    if len(hits) != 1:
+        raise LookupError(f"{len(hits)} matching rows in view")
+    return hits[0]

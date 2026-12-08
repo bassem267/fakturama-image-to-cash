@@ -1,8 +1,8 @@
 """`Driver` over the real Fakturama 2.2.1, through UI Automation (and OCR for the opaque grids).
 
-Only what has been checked against the live app is implemented; everything else raises
-NotImplementedError with what's missing, which the engine turns into a clean manual-review stop at
-that step (nothing after it runs). Every UI target comes from `locators.LOCATORS`.
+Stages 1-5 were run against the live app on 2026-12-08 (docs/evidence/). Anything unclear raises
+ManualReview, which the engine turns into a clean stop at that step. Every UI name comes from
+`locators.py`.
 """
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from datetime import date
 from decimal import Decimal
 
 from order_bot.fakturama import locator as L
-from order_bot.fakturama.grid import Row, click_row, fix_code, grid_pane, matches_shown, read_stable
-from order_bot.fakturama.locators import resolve
+from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, matches_shown, read_all, read_stable,
+                                      scroll_to)
+from order_bot.fakturama.locators import DOC_KIND_LABELS, LOCATORS, TITLES, resolve
 from order_bot.fakturama.safety import parse_display_date, same_value
 from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, ProductRow, VatRow
 from order_bot.models import Address, Debtor, LineItem
@@ -113,7 +114,7 @@ class LiveDriver:
     def documents(self, cust_ref: str) -> list[DocRow]:
         """4.5 / 5.5: Data › Documents, per category (Orders, Invoices), searched for the Cust.Ref.
         The kind comes from the category, not from the number's prefix (that is a user setting)."""
-        view = self._open_view("Documents")
+        view = self._open_view("nav.documents")
         tree = L.find_all(view, "TreeControl")
         out: list[DocRow] = []
         for category, kind in self.DOC_KINDS.items():
@@ -122,7 +123,7 @@ class LiveDriver:
                 continue  # no document of that kind in the database yet
             L.rect_click(items[0])
             time.sleep(0.6)
-            L.type_text(L.by_label(view, "Search:", "EditControl"), cust_ref)
+            L.type_text(resolve(view, "view.search"), cust_ref)
             time.sleep(0.6)
             for r in read_stable(grid_pane(view), self.DOC_COLUMNS):
                 c = r.cells
@@ -144,13 +145,13 @@ class LiveDriver:
         """Open a saved Order or Invoice from Data › Documents (a re-run, or after a crash)."""
         from order_bot.flow.engine import ManualReview
 
-        view = self._open_view("Documents")
+        view = self._open_view("nav.documents")
         tree = L.find_all(view, "TreeControl")
         if tree:
             L.rect_click(L.find_all(tree[0], "TreeItemControl")[0])  # the first category: all documents
             time.sleep(0.6)
         # the number came from the list's OCR (may read O for 0): search the Cust.Ref. it was found by
-        L.type_text(L.by_label(view, "Search:", "EditControl"), self._doc_refs.get(fold_ocr(number), number))
+        L.type_text(resolve(view, "view.search"), self._doc_refs.get(fold_ocr(number), number))
         time.sleep(0.6)
         rows = [r for r in read_stable(grid_pane(view), self.DOC_COLUMNS)
                 if fold_ocr(r.cells["Document"]) == fold_ocr(number)]
@@ -166,7 +167,7 @@ class LiveDriver:
 
         folder = L.wait_until(opened, self.timeout, what=f"{number} editor")
         # the editor names its kind in a label beside the price mode ("Order" / "Invoice")
-        kinds = [k for k in ("Order", "Invoice") if L.find_all(folder, "TextControl", k)]
+        kinds = [k for k in DOC_KIND_LABELS if L.find_all(folder, "TextControl", k)]
         if len(kinds) != 1:
             raise ManualReview(f"document {number}: can't tell if it is an Order or an Invoice", {"labels": kinds})
         kind = kinds[0]
@@ -182,10 +183,10 @@ class LiveDriver:
         """Fakturama's 'Information' box ('<customer> has already ordered n times ...') shows when a
         document of a known customer opens. It only informs: its text goes to the log, then OK."""
         for c in self.win.GetChildren():
-            if c.ControlTypeName == "WindowControl" and c.Name == "Information":
+            if c.ControlTypeName == "WindowControl" and c.Name == LOCATORS["dialog.information"].name:
                 texts = [t.Name for t in L.find_all(c, "TextControl") if t.Name]
                 self.notes.append(" / ".join(texts))
-                L.invoke(L.by_name(c, "ButtonControl", "OK"))
+                L.invoke(resolve(c, "dialog.ok"))
                 time.sleep(0.5)
 
     def editor(self) -> Editor | None:
@@ -219,11 +220,11 @@ class LiveDriver:
     def open_new_order(self) -> str:
         win = self.win
         L.invoke(resolve(win, "toolbar.new_order"))
-        L.wait_until(lambda: L.by_name(win, "PaneControl", "New Order"), self.timeout, what="New Order editor")
+        L.wait_until(lambda: L.by_name(win, "PaneControl", TITLES["order"]), self.timeout, what="New Order editor")
         number = L.wait_until(lambda: L.get_value(resolve(win, "editor.number")).strip() or None, self.timeout,
                               what="proposed No.")
         self._editor = Editor("Order", number, "", dirty=True)
-        self._order_title = "New Order"
+        self._order_title = TITLES["order"]
         self._numbers.add(number)
         return number
 
@@ -284,10 +285,10 @@ class LiveDriver:
         win = self.win
         self._back_to_order()
         L.invoke(resolve(win, "editor.follow_up_invoice"))
-        L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, "New Invoice")), self.timeout, what="New Invoice editor")
+        L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, TITLES["invoice"])), self.timeout, what="New Invoice editor")
         number = L.wait_until(lambda: L.get_value(resolve(win, "editor.number")).strip() or None, self.timeout,
                               what="proposed Invoice No.")
-        self._invoice_title = "New Invoice"
+        self._invoice_title = TITLES["invoice"]
         self._numbers.add(number)
         self._editor = Editor("Invoice", number, L.get_value(resolve(win, "editor.cust_ref")), dirty=True)
         return number
@@ -299,7 +300,7 @@ class LiveDriver:
         """2.4 / 2.13: the Order's Addresses box, read on the Invoice addr. and Delivery addr. tabs."""
         win = self.win
         shown = {}
-        if not L.find_all(win, "TabItemControl", "Delivery addr."):
+        if not L.find_all(win, "TabItemControl", LOCATORS["editor.delivery_addr_tab"].name):
             # no contact chosen yet: one empty box, no Invoice/Delivery tabs
             return None if parse_address_box(L.get_value(resolve(win, "editor.address_box"))) is None else                 self._one_box_contact(parse_address_box(L.get_value(resolve(win, "editor.address_box"))))
         for key in ("editor.delivery_addr_tab", "editor.invoice_addr_tab"):  # end on the Invoice tab
@@ -377,27 +378,27 @@ class LiveDriver:
         same); otherwise a second address with the Delivery role; Miscellaneous; Payment; Save once."""
         win = self.win
         L.invoke(resolve(win, "toolbar.new_contact"))
-        tab = L.wait_until(lambda: L.editor_tab(win, "New Debtor"), self.timeout, what="New Debtor editor")
-        customer_id = L.get_value(L.by_name(tab, "EditControl", "Customer ID"))  # 2.6: keep the proposed ID
-        self._type(L.by_name(tab, "EditControl", "Company"), debtor.company, "Company")
-        self._type(L.nth_after_label(tab, "First Name Last Name", "EditControl", 0), debtor.first_name, "First Name")
-        self._type(L.nth_after_label(tab, "First Name Last Name", "EditControl", 1), debtor.last_name, "Last Name")
+        tab = L.wait_until(lambda: L.editor_tab(win, TITLES["contact"]), self.timeout, what="New Debtor editor")
+        customer_id = L.get_value(resolve(tab, "contact.customer_id"))  # 2.6: keep the proposed ID
+        self._type(resolve(tab, "contact.company"), debtor.company, "Company")
+        self._type(resolve(tab, "contact.first_name"), debtor.first_name, "First Name")
+        self._type(resolve(tab, "contact.last_name"), debtor.last_name, "Last Name")
         same = debtor.same_addresses
         self._fill_address(tab, debtor.billing, email=debtor.email, phone=debtor.phone, extra_name=None,
                            roles=("Invoice addr.", "Delivery addr.") if same else ("Invoice addr.",))
         if not same:  # D-004
-            L.invoke(L.by_name(tab, "ButtonControl", "+"))
-            L.wait_until(lambda: L.by_name(tab, "TabItemControl", "additional address #1"), what="2nd address tab")
+            L.invoke(resolve(tab, "contact.add_address"))
+            L.wait_until(lambda: resolve(tab, "contact.second_address_tab"), what="2nd address tab")
             self._fill_address(tab, debtor.delivery, email=None, phone=None, extra_name=debtor.delivery.name_line,
                                roles=("Delivery addr.",))
-        L.tab_click(L.by_name(tab, "TabItemControl", "Miscellaneous"))
-        misc = L.wait_until(lambda: L.by_name(tab, "EditControl", "Alias name"), what="Miscellaneous tab")
+        L.tab_click(resolve(tab, "contact.misc_tab"))
+        misc = L.wait_until(lambda: resolve(tab, "contact.alias"), what="Miscellaneous tab")
         if debtor.alias:
             self._type(misc, debtor.alias, "Alias name")
-        self._type(L.by_name(tab, "EditControl", "Discount"), "0%", "Discount", kind="percent")
-        self._combo(L.by_name(tab, "ComboBoxControl", "Net or Gross"), "Net", "Net or Gross")
-        self._combo(L.by_name(tab, "ComboBoxControl", "Payment"), payment_method, "Payment")
-        self._save(tab, "New Debtor")
+        self._type(resolve(tab, "contact.discount"), "0%", "Discount", kind="percent")
+        self._combo(resolve(tab, "contact.net_gross"), "Net", "Net or Gross")
+        self._combo(resolve(tab, "contact.payment"), payment_method, "Payment")
+        self._save(tab, TITLES["contact"])
         self._close_clean(tab)  # the folder's Name is now the saved Debtor's title
         self._back_to_order()
         return ContactRow(customer_id, debtor.company, debtor.first_name, debtor.last_name, debtor.billing,
@@ -426,27 +427,28 @@ class LiveDriver:
 
     def _fill_address(self, tab, a, email, phone, extra_name, roles) -> None:
         if extra_name:
-            self._type(L.by_name(tab, "EditControl", "additional name"), extra_name, "additional name")
-        self._type(L.by_name(tab, "EditControl", "Street"), a.street, "Street")
-        self._type(L.nth_after_label(tab, "ZIP - City", "EditControl", 0), a.zip, "ZIP")
-        self._type(L.nth_after_label(tab, "ZIP - City", "EditControl", 1), a.city, "City")
-        self._combo(L.by_name(tab, "ComboBoxControl", "Country"), a.country, "Country")
+            self._type(resolve(tab, "address.additional_name"), extra_name, "additional name")
+        self._type(resolve(tab, "address.street"), a.street, "Street")
+        self._type(resolve(tab, "address.zip"), a.zip, "ZIP")
+        self._type(resolve(tab, "address.city"), a.city, "City")
+        self._combo(resolve(tab, "address.country"), a.country, "Country")
         if email:
-            self._type(L.by_name(tab, "EditControl", "E-Mail"), email, "E-Mail")
+            self._type(resolve(tab, "address.email"), email, "E-Mail")
         if phone:
-            self._type(L.by_name(tab, "EditControl", "Telephone"), phone, "Telephone")
+            self._type(resolve(tab, "address.phone"), phone, "Telephone")
         self._set_roles(tab, roles)
 
     def _set_roles(self, tab, roles: tuple[str, ...]) -> None:
         """address type: the small button after the field opens two checkboxes (Invoice / Delivery)."""
         from order_bot.flow.engine import ManualReview
 
-        field = L.by_label(tab, "address type", "EditControl")
-        button = L.by_label(tab, "address type", "ButtonControl")
+        field = resolve(tab, "address.type")
+        button = resolve(tab, "address.type_button")
         L.rect_click(button)
         win = self.win
-        for role in ("Invoice addr.", "Delivery addr."):
-            box = L.wait_until(lambda r=role: L.by_name(win, "CheckBoxControl", r), 5, what=f"{role} checkbox")
+        for key in ("address.role_invoice", "address.role_delivery"):
+            role = LOCATORS[key].name
+            box = L.wait_until(lambda k=key: resolve(win, k), 5, what=f"{role} checkbox")
             if (box.GetTogglePattern().ToggleState == 1) != (role in roles):
                 L.rect_click(box)
         L._auto().SendKeys("{Esc}", waitTime=0.2)
@@ -481,7 +483,7 @@ class LiveDriver:
         if self._editor is None:
             return
         win = self.win
-        title = self._order_title or "New Order"
+        title = self._order_title or TITLES["order"]
         hits = [t for t in L.find_all(win, "TabItemControl") if (t.Name or "").lstrip("*") == title]
         if len(hits) != 1:
             raise L.NotFound(f"Order tab {title!r}: {len(hits)} open")
@@ -519,52 +521,55 @@ class LiveDriver:
         """Undo _maximize_editor before a list view opens: a view opened over a maximized editor
         is drawn narrow and its cells come out cut ('pooo...')."""
         for folder in L.find_all(self.win, "TabControl"):
-            restore = L.find_all(folder, "ButtonControl", "Restore")
+            restore = L.find_all(folder, "ButtonControl", LOCATORS["folder.restore"].name)
             if len(restore) == 1:
                 L.invoke(restore[0])
                 time.sleep(1.0)
 
-    def _open_view(self, nav: str):
-        """Data › <nav> in the left panel; returns the list view's pane."""
+    def _open_view(self, key: str):
+        """Data › <entry> in the left panel (a `nav.*` locator); returns the list view's pane, which
+        carries the entry's name."""
         self._restore_layout()
         win = self.win
-        L.rect_click(L.by_name(win, "TextControl", nav))
+        nav = LOCATORS[key].name
+        L.rect_click(resolve(win, key))
         return L.wait_until(lambda: _maybe(lambda: L.by_name(win, "PaneControl", nav)), self.timeout, what=f"{nav} view")
 
     def _view_rows(self, nav: str, search: str, columns: list[str]) -> list[Row]:
         view = self._open_view(nav)
-        L.type_text(L.by_label(view, "Search:", "EditControl"), search)
+        L.type_text(resolve(view, "view.search"), search)
         time.sleep(0.5)
         return read_stable(grid_pane(view), columns)
 
     def _new_editor(self, button: str, title: str):
-        """Click a 'Create a new ...' button, wait for the new editor; returns its tab folder."""
+        """Click a 'Create a new ...' button (a `view.new_*` locator), wait for the new editor; returns
+        its tab folder."""
         win = self.win
-        L.invoke(L.by_name(win, "ButtonControl", button))
+        L.invoke(resolve(win, button))
         return L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, title)), self.timeout, what=f"{title} editor")
 
     def payment_methods(self, name: str) -> list[str]:
         """2.10.1: Data › terms of payment, searched for the method; the names shown."""
-        rows = self._view_rows("terms of payment", name, ["Name", "Description"])
+        rows = self._view_rows("nav.payment_terms", name, ["Name", "Description"])
         self._back_to_order()
         return [r.cells["Name"] for r in rows]
 
     def create_payment_method(self, name: str, code: str) -> None:
         """2.10.2-2.10.6: green + of the list, Name = Description = method, Account blank, payment code,
         discounts and days 0, texts blank, not standard; Save once."""
-        self._open_view("terms of payment")
-        tab = self._new_editor("Create a new term of payment", "New Term of Payment")
-        self._type(L.by_name(tab, "EditControl", "Name"), name, "Name")
-        self._type(L.by_name(tab, "EditControl", "Description"), name, "Description")
-        self._combo(L.by_name(tab, "ComboBoxControl", "!editorPaymentPaymentcode!"), code, "payment code")
-        for field in ("Cash discount", "Discount Days", "Net Days"):
-            self._expect(L.by_name(tab, "EditControl", field), "0", field)
+        self._open_view("nav.payment_terms")
+        tab = self._new_editor("view.new_payment_method", TITLES["payment"])
+        self._type(resolve(tab, "payment.name"), name, "Name")
+        self._type(resolve(tab, "payment.description"), name, "Description")
+        self._combo(resolve(tab, "payment.code"), code, "payment code")
+        for key in ("payment.cash_discount", "payment.discount_days", "payment.net_days"):
+            self._expect(resolve(tab, key), "0", LOCATORS[key].name)
         self._save(tab, name)
         self._close_clean(L.editor_tab(self.win, name))
         self._back_to_order()
 
     def vats(self) -> list[VatRow]:
-        rows = self._view_rows("VATs", "VAT", ["Name", "Value"])
+        rows = self._view_rows("nav.vats", "VAT", ["Name", "Value"])
         self._back_to_order()
         out = []
         for r in rows:
@@ -576,13 +581,13 @@ class LiveDriver:
         """3.5: the E-Invoice code is only in the VAT's editor: open the row, read, close unchanged."""
         from order_bot.flow.engine import ManualReview
 
-        rows = [r for r in self._view_rows("VATs", name, ["Name", "Value"]) if fix_percent(r.cells["Name"]) == name]
+        rows = [r for r in self._view_rows("nav.vats", name, ["Name", "Value"]) if fix_percent(r.cells["Name"]) == name]
         if len(rows) != 1:
             raise ManualReview(f"{name}: {len(rows)} rows in Data › VATs", {"name": name})
         click_row(rows[0], double=True)
         win = self.win
         tab = L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, name)), self.timeout, what=f"{name} editor")
-        code = L.get_value(L.by_name(tab, "ComboBoxControl", "VAT code (E-Invoice)")).split(" ")[0]
+        code = L.get_value(resolve(tab, "vat.code")).split(" ")[0]
         self._close_clean(tab)
         self._back_to_order()
         return code
@@ -592,12 +597,12 @@ class LiveDriver:
         from order_bot.flow.ensure import vat_name
 
         name = vat_name(rate)
-        self._open_view("VATs")
-        tab = self._new_editor("Create a new tax rate", "New TAX Rate")
-        self._type(L.by_name(tab, "EditControl", "Name"), name, "Name")
-        self._type(L.by_name(tab, "EditControl", "Description"), name, "Description")
-        self._type(L.by_name(tab, "EditControl", "Value"), f"{rate.normalize():f}%", "Value", kind="percent")
-        self._expect(L.by_name(tab, "ComboBoxControl", "VAT code (E-Invoice)"), "S (Standard rate)", "VAT code")
+        self._open_view("nav.vats")
+        tab = self._new_editor("view.new_vat", TITLES["vat"])
+        self._type(resolve(tab, "vat.name"), name, "Name")
+        self._type(resolve(tab, "vat.description"), name, "Description")
+        self._type(resolve(tab, "vat.value"), f"{rate.normalize():f}%", "Value", kind="percent")
+        self._expect(resolve(tab, "vat.code"), "S (Standard rate)", "VAT code")
         self._save(tab, name)
         self._close_clean(L.editor_tab(self.win, name))
         self._back_to_order()
@@ -610,7 +615,7 @@ class LiveDriver:
         adds a line as soon as its filter leaves one row (D-017)."""
         if sku not in self._skus:
             self._skus.append(sku)
-        rows = self._view_rows("Products", sku, self.PRODUCT_COLUMNS)
+        rows = self._view_rows("nav.products", sku, self.PRODUCT_COLUMNS)
         self._back_to_order()
         out = []
         for r in rows:
@@ -631,16 +636,16 @@ class LiveDriver:
 
         win = self.win
         L.invoke(resolve(win, "toolbar.new_product"))  # 3.7
-        tab = L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, "New product")), self.timeout,
+        tab = L.wait_until(lambda: _maybe(lambda: L.editor_tab(win, TITLES["product"])), self.timeout,
                            what="New product editor")
-        self._type(L.by_name(tab, "EditControl", "Item Number"), item.sku, "Item Number")
-        self._type(L.by_name(tab, "EditControl", "Name"), item.description, "Name")
-        self._type(L.by_name(tab, "EditControl", "Description"), item.description, "Description")
-        self._type(L.by_label(tab, "Price (gross)", "EditControl"), f"{item.product_gross_price:.2f}",
+        self._type(resolve(tab, "product.item_number"), item.sku, "Item Number")
+        self._type(resolve(tab, "product.name"), item.description, "Name")
+        self._type(resolve(tab, "product.description"), item.description, "Description")
+        self._type(resolve(tab, "product.price_gross"), f"{item.product_gross_price:.2f}",
                    "Price (gross)", kind="money")
-        self._expect(L.by_label(tab, "cost price (net)", "EditControl"), "0.00", "cost price (net)", kind="money")
-        self._combo(L.by_name(tab, "ComboBoxControl", "VAT"), vat_name(item.vat_pct), "VAT")
-        self._expect(L.by_name(tab, "EditControl", "Stock"), "0.00", "Stock", kind="money")
+        self._expect(resolve(tab, "product.cost_price"), "0.00", "cost price (net)", kind="money")
+        self._combo(resolve(tab, "product.vat"), vat_name(item.vat_pct), "VAT")
+        self._expect(resolve(tab, "product.stock"), "0.00", "Stock", kind="money")
         self._save(tab, item.sku)
         self._close_clean(tab)
         self._back_to_order()
@@ -656,14 +661,18 @@ class LiveDriver:
         folder = _maybe(lambda: L.editor_tab(win, title or ""))
         if folder is None:
             return
-        buttons = L.find_all(folder, "ButtonControl", "Maximize")
+        buttons = L.find_all(folder, "ButtonControl", LOCATORS["folder.maximize"].name)
         if len(buttons) == 1:
             L.invoke(buttons[0])
             time.sleep(1.0)
 
     def _line_rows(self, sku_hint: str | None = None) -> list[Row]:
+        """Every item line: maximised, about 12 show at once; longer orders are read page by page
+        through the grid's scrollbar (grid.read_all)."""
         self._maximize_editor()
-        rows = read_stable(resolve(self.win, "editor.items_grid"), self.LINE_COLUMNS)
+        return self._clean_lines(read_all(resolve(self.win, "editor.items_grid"), self.LINE_COLUMNS), sku_hint)
+
+    def _clean_lines(self, rows: list[Row], sku_hint: str | None) -> list[Row]:
         out = []
         for r in rows:
             if not r.cells["Item No."]:
@@ -694,11 +703,16 @@ class LiveDriver:
         from order_bot.flow.engine import ManualReview
 
         auto = L._auto()
+        rows = [r for r in self._line_rows(sku) if r.cells["Item No."] == sku]
+        if len(rows) != 1:
+            raise ManualReview(f"{len(rows)} item lines with SKU {sku}", {"sku": sku})
+        pane = resolve(self.win, "editor.items_grid")
         for col, value in (("Qty.", quantity), ("U.Price", unit_net), ("Discount", discount_pct)):
-            rows = [r for r in self._line_rows(sku) if r.cells["Item No."] == sku]
-            if len(rows) != 1:
-                raise ManualReview(f"{len(rows)} item lines with SKU {sku}", {"sku": sku})
-            x0, y0, x1, y1 = rows[0].cell_boxes[col]
+            try:  # the line may be on another page of a long order: bring it into view first
+                row = scroll_to(pane, self.LINE_COLUMNS, lambda r: fold_ocr(r.cells["Item No."]) == fold_ocr(sku))
+            except LookupError as e:
+                raise ManualReview(f"the item line {sku} can't be brought into view", {"sku": sku}) from e
+            x0, y0, x1, y1 = row.cell_boxes[col]
             auto.Click((x0 + x1) // 2, (y0 + y1) // 2, waitTime=0.4)
             auto.SendKeys(f"{value.normalize():f}" + "{Enter}", interval=0.02, waitTime=0.5)
             auto.SendKeys("{Esc}", waitTime=0.4)

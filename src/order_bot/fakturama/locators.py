@@ -11,11 +11,16 @@ says which entries no longer resolve. Strategies are the locator tiers of design
   window             a dialog by its title (root is ignored)
   after              the first control of that type after the control named `name` (any type)
   toolbar            by name, but only outside the editors and views (the main toolbar)
+  nth_after_label    the n-th control of that type after a label ("ZIP - City": ZIP, then City)
 
 `screen` says where the target exists, so doctor only checks what the current screen can show:
   main          the main window, always
   order_editor  a document editor (New Order / Order / Invoice) is the active tab
   select_dialog the "Select ..." contact or product dialog is open
+  view          a Data list view (Documents, terms of payment, VATs, Products) is open
+  contact_editor / payment_editor / vat_editor / product_editor   that master-data editor is open
+doctor checks main, order_editor and select_dialog; the editor and view entries were checked in the
+live runs of 2026-12-08 (an editor opened only to check locators would leave a dirty tab).
 
 Values come from the UIA probe of Fakturama 2.2.1 (docs/probe/dump_*.txt).
 """
@@ -26,8 +31,9 @@ from typing import Literal
 
 from order_bot.fakturama import locator as L
 
-Strategy = Literal["name", "label", "image_after_label", "grid", "window", "after", "toolbar"]
-Screen = Literal["main", "order_editor", "invoice_editor", "select_dialog"]
+Strategy = Literal["name", "label", "image_after_label", "grid", "window", "after", "toolbar", "nth_after_label"]
+Screen = Literal["main", "order_editor", "invoice_editor", "select_dialog", "view",
+                 "contact_editor", "payment_editor", "vat_editor", "product_editor"]
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,7 @@ class Loc:
     strategy: Strategy
     control: str              # UIA control type; for image_after_label/grid it's informational
     name: str                 # the element's Name, or the label's text
-    index: int = 0            # image_after_label: which image next to the label
+    index: int = 0            # image_after_label / nth_after_label: which one after the label
     screen: Screen = "main"
     note: str = ""
 
@@ -85,7 +91,80 @@ LOCATORS: dict[str, Loc] = {
                           note="NatTable: the largest pane with no input controls; OCR only (grid.py)"),
     "dialog.ok": Loc("name", "ButtonControl", "OK", screen="select_dialog"),
     "dialog.cancel": Loc("name", "ButtonControl", "Cancel", screen="select_dialog"),
+    "dialog.information": Loc("name", "WindowControl", "Information",
+                              note="'<customer> has already ordered n times': closed with its OK (D-023)"),
+    # editor folder (the tab folder of the active editor)
+    "folder.maximize": Loc("name", "ButtonControl", "Maximize", screen="order_editor",
+                           note="maximised, the Items grid shows ~12 lines instead of 1.5 (D-021)"),
+    "folder.restore": Loc("name", "ButtonControl", "Restore", screen="order_editor"),
+    # left panel › Data, and the list views it opens (the view's pane is named like the entry)
+    "nav.documents": Loc("name", "TextControl", "Documents"),
+    "nav.payment_terms": Loc("name", "TextControl", "terms of payment"),
+    "nav.vats": Loc("name", "TextControl", "VATs"),
+    "nav.products": Loc("name", "TextControl", "Products"),
+    "view.search": Loc("label", "EditControl", "Search:", screen="view"),
+    "view.new_payment_method": Loc("name", "ButtonControl", "Create a new term of payment", screen="view",
+                                   note="the green + of Data › terms of payment"),
+    "view.new_vat": Loc("name", "ButtonControl", "Create a new tax rate", screen="view",
+                        note="the green + of Data › VATs"),
+    # New Debtor editor (2.5-2.11)
+    "contact.customer_id": Loc("name", "EditControl", "Customer ID", screen="contact_editor"),
+    "contact.company": Loc("name", "EditControl", "Company", screen="contact_editor"),
+    "contact.first_name": Loc("nth_after_label", "EditControl", "First Name Last Name", 0, "contact_editor"),
+    "contact.last_name": Loc("nth_after_label", "EditControl", "First Name Last Name", 1, "contact_editor"),
+    "contact.add_address": Loc("name", "ButtonControl", "+", screen="contact_editor"),
+    "contact.second_address_tab": Loc("name", "TabItemControl", "additional address #1", screen="contact_editor"),
+    "contact.misc_tab": Loc("name", "TabItemControl", "Miscellaneous", screen="contact_editor"),
+    "contact.alias": Loc("name", "EditControl", "Alias name", screen="contact_editor"),
+    "contact.discount": Loc("name", "EditControl", "Discount", screen="contact_editor"),
+    "contact.net_gross": Loc("name", "ComboBoxControl", "Net or Gross", screen="contact_editor"),
+    "contact.payment": Loc("name", "ComboBoxControl", "Payment", screen="contact_editor"),
+    "address.additional_name": Loc("name", "EditControl", "additional name", screen="contact_editor"),
+    "address.street": Loc("name", "EditControl", "Street", screen="contact_editor"),
+    "address.zip": Loc("nth_after_label", "EditControl", "ZIP - City", 0, "contact_editor"),
+    "address.city": Loc("nth_after_label", "EditControl", "ZIP - City", 1, "contact_editor"),
+    "address.country": Loc("name", "ComboBoxControl", "Country", screen="contact_editor"),
+    "address.email": Loc("name", "EditControl", "E-Mail", screen="contact_editor"),
+    "address.phone": Loc("name", "EditControl", "Telephone", screen="contact_editor"),
+    "address.type": Loc("label", "EditControl", "address type", screen="contact_editor"),
+    "address.type_button": Loc("label", "ButtonControl", "address type", screen="contact_editor",
+                               note="opens the two role checkboxes below"),
+    "address.role_invoice": Loc("name", "CheckBoxControl", "Invoice addr.", screen="contact_editor"),
+    "address.role_delivery": Loc("name", "CheckBoxControl", "Delivery addr.", screen="contact_editor"),
+    # New Term of Payment editor (2.10.3-2.10.5)
+    "payment.name": Loc("name", "EditControl", "Name", screen="payment_editor"),
+    "payment.description": Loc("name", "EditControl", "Description", screen="payment_editor"),
+    "payment.code": Loc("name", "ComboBoxControl", "!editorPaymentPaymentcode!", screen="payment_editor",
+                        note="2.2.1 shows the untranslated resource key as the combo's name"),
+    "payment.cash_discount": Loc("name", "EditControl", "Cash discount", screen="payment_editor"),
+    "payment.discount_days": Loc("name", "EditControl", "Discount Days", screen="payment_editor"),
+    "payment.net_days": Loc("name", "EditControl", "Net Days", screen="payment_editor"),
+    # New TAX Rate editor (3.6)
+    "vat.name": Loc("name", "EditControl", "Name", screen="vat_editor"),
+    "vat.description": Loc("name", "EditControl", "Description", screen="vat_editor"),
+    "vat.value": Loc("name", "EditControl", "Value", screen="vat_editor"),
+    "vat.code": Loc("name", "ComboBoxControl", "VAT code (E-Invoice)", screen="vat_editor"),
+    # New product editor (3.8-3.10)
+    "product.item_number": Loc("name", "EditControl", "Item Number", screen="product_editor"),
+    "product.name": Loc("name", "EditControl", "Name", screen="product_editor"),
+    "product.description": Loc("name", "EditControl", "Description", screen="product_editor"),
+    "product.price_gross": Loc("label", "EditControl", "Price (gross)", screen="product_editor"),
+    "product.cost_price": Loc("label", "EditControl", "cost price (net)", screen="product_editor"),
+    "product.vat": Loc("name", "ComboBoxControl", "VAT", screen="product_editor"),
+    "product.stock": Loc("name", "EditControl", "Stock", screen="product_editor"),
 }
+
+# Editor tab titles the bot waits for (a new editor's title until it is saved)
+TITLES = {
+    "order": "New Order",
+    "invoice": "New Invoice",
+    "contact": "New Debtor",
+    "payment": "New Term of Payment",
+    "vat": "New TAX Rate",
+    "product": "New product",
+}
+# Labels that tell an opened document's kind (beside the price mode)
+DOC_KIND_LABELS = ("Order", "Invoice")
 
 
 def resolve(root, key: str):
@@ -108,6 +187,8 @@ def resolve(root, key: str):
             return L.by_name_outside(root, loc.control, loc.name, "TabControl")
         case "after":
             return L.next_after(root, loc.name, loc.control)
+        case "nth_after_label":
+            return L.nth_after_label(root, loc.name, loc.control, loc.index)
     raise ValueError(f"unknown strategy {loc.strategy!r}")
 
 
