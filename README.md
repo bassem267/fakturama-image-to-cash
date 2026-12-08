@@ -1,6 +1,6 @@
 # Fakturama order bot
 
-A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation: a saved, verified Order and its linked Invoice. Extraction is free by default (the built-in Windows OCR, no API key), with Claude vision as an optional plug-in; deterministic arithmetic checks gate everything before Fakturama is touched. Design: [`docs/design.md`](docs/design.md); decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation: a saved, verified Order and its linked Invoice. Extraction is free by default (two OCR engines, the built-in Windows OCR and RapidOCR, compared field by field; no API key), with Claude vision as an optional extra vote; deterministic arithmetic checks gate everything before Fakturama is touched. Design: [`docs/design.md`](docs/design.md); decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Layout
 | Path | Purpose |
@@ -23,11 +23,12 @@ A Python bot that reads an order image and enters it into the Fakturama 2.2.1 de
 | `src/order_bot/flow/fake.py` | In-memory Fakturama for tests and `run --simulate` |
 | `src/order_bot/audit.py` | Run id, PII masking, `summary.md` |
 | `src/order_bot/cli.py` | `python -m order_bot extract …` / `run …` / `doctor` |
-| `samples/` | The sample order image and its hand-verified extraction (`00-sample-order.expected.json`), the ground truth for tests |
+| `samples/` | The sample order image and its hand-verified extraction (`00-sample-order.expected.json`), the ground truth for tests; a synthetic 15-line order (`01-long-order-*`, made by `tools/make_long_order.py`) for long orders |
 | `memory/status.md` | Where things are, decisions, what's next: read this first on a new device |
 | `docs/setup-windows.md` | How Fakturama 2.2.1 and the bot were installed, step by step |
 | `tools/probe/`, `docs/probe/` | UIA probe scripts and their dumps and screenshots of Fakturama |
-| `docs/evidence/` | The final end-to-end run on the live app: step screenshots, masked log, summary, the resulting Fakturama database |
+| `tools/annotate_evidence.py`, `tools/make_long_order.py` | Draw the annotated README screenshots; render the 15-line test order and its fixture |
+| `docs/evidence/` | The final end-to-end runs on the live app (the sample, `2026-12-08-e2e/`; the 15-line order, `long-order/`): step screenshots, masked log, summary, the resulting Fakturama database; `blockers/` shows where Fakturama blocks the brief's clicks; `annotated/` the README screenshots |
 | `tests/` | pytest, three levels (`docs/testing.md`): unit always; `--live` locator smoke; `--e2e` end to end |
 
 ## Setup (Windows, Python 3.13)
@@ -86,7 +87,7 @@ Any stop writes `runs/<run_id>/manual_review.json` (step, reason, expected vs ac
 
 Example (`extract`, no key set; fields shortened with `...`):
 ```text
-extractor: ocr
+extractor: consensus
 {
   "external_ref": "WEB-2026-0714-A17",
   "order_date": "2026-07-14",

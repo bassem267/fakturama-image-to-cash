@@ -11,6 +11,7 @@ import time
 from datetime import date
 from decimal import Decimal
 
+from order_bot.codes import clean_code, fold_ocr
 from order_bot.fakturama import locator as L
 from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, matches_shown, read_all, read_stable,
                                       scroll_to)
@@ -50,11 +51,6 @@ def _num(text: str) -> Decimal:
     if not m:
         raise ValueError(f"no number in {text!r}")
     return Decimal(m.group().replace(",", ""))
-
-
-def fold_ocr(text: str) -> str:
-    """Text up to the letters OCR confuses with digits (O/0, I/l/1), for comparing codes."""
-    return text.strip().upper().translate(str.maketrans("OIL|", "0111"))
 
 
 def canonical_no(text: str, known: set[str]) -> str:
@@ -760,7 +756,7 @@ class LiveDriver:
             c = r.cells
             # undo OCR swaps only when exactly one SKU of this order fits; two (ABC-10, ABC-1O) → as read
             fits = [s for s in self._skus if fold_ocr(s) == fold_ocr(c["Item No."])]
-            sku = fits[0] if len(fits) == 1 else c["Item No."]
+            sku = fits[0] if len(fits) == 1 else clean_code(c["Item No."])
             try:
                 vat = re.search(r"\((\d+(?:\.\d+)?)", fix_percent(c["VAT"]))
                 out.append(LineRow(sku, _num(c["Qty."]), _num(c["U.Price"]), abs(_num(fix_percent(c["Discount"]))),

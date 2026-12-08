@@ -1,0 +1,188 @@
+{
+  "external_ref": "WEB-2026-0715-L15",
+  "order_date": "2026-07-15",
+  "currency": "EUR",
+  "debtor": {
+    "company": "Northstar Office GmbH",
+    "first_name": "Marta",
+    "last_name": "Klein",
+    "alias": "NORTHSTAR-BERLIN",
+    "email": "marta.klein@example.test",
+    "phone": "+49 30 5550 1420",
+    "source_customer_id": "CUST-1007",
+    "billing": {
+      "name_line": "Northstar Office GmbH",
+      "street": "Friedrichstrasse 88",
+      "zip": "10117",
+      "city": "Berlin",
+      "country": "Germany"
+    },
+    "delivery": {
+      "name_line": "Northstar Office Warehouse",
+      "street": "Beusselstrasse 44",
+      "zip": "10553",
+      "city": "Berlin",
+      "country": "Germany"
+    }
+  },
+  "payment": {
+    "method": "Bank Transfer",
+    "status": "PAID",
+    "paid_on": "2026-07-20"
+  },
+  "items": [
+    {
+      "sku": "CHR-ERG-01",
+      "description": "Ergonomic Desk Chair",
+      "quantity": "4",
+      "unit": "pcs",
+      "unit_net": "250.00",
+      "discount_pct": "10",
+      "vat_pct": "19",
+      "line_net": "900.00"
+    },
+    {
+      "sku": "MAT-DESK-02",
+      "description": "Anti-Fatigue Desk Mat",
+      "quantity": "5",
+      "unit": "pcs",
+      "unit_net": "40.00",
+      "discount_pct": "0",
+      "vat_pct": "19",
+      "line_net": "200.00"
+    },
+    {
+      "sku": "DSK-STD-03",
+      "description": "Standing Desk Frame",
+      "quantity": "2",
+      "unit": "pcs",
+      "unit_net": "480.00",
+      "discount_pct": "5",
+      "vat_pct": "19",
+      "line_net": "912.00"
+    },
+    {
+      "sku": "LMP-LED-04",
+      "description": "LED Desk Lamp",
+      "quantity": "6",
+      "unit": "pcs",
+      "unit_net": "35.00",
+      "discount_pct": "0",
+      "vat_pct": "19",
+      "line_net": "210.00"
+    },
+    {
+      "sku": "MON-ARM-05",
+      "description": "Dual Monitor Arm",
+      "quantity": "3",
+      "unit": "pcs",
+      "unit_net": "120.00",
+      "discount_pct": "10",
+      "vat_pct": "19",
+      "line_net": "324.00"
+    },
+    {
+      "sku": "KBD-WRL-06",
+      "description": "Wireless Keyboard",
+      "quantity": "10",
+      "unit": "pcs",
+      "unit_net": "45.00",
+      "discount_pct": "20",
+      "vat_pct": "19",
+      "line_net": "360.00"
+    },
+    {
+      "sku": "MSE-WRL-07",
+      "description": "Wireless Mouse",
+      "quantity": "10",
+      "unit": "pcs",
+      "unit_net": "25.00",
+      "discount_pct": "20",
+      "vat_pct": "19",
+      "line_net": "200.00"
+    },
+    {
+      "sku": "CAB-DRW-08",
+      "description": "Mobile Drawer Cabinet",
+      "quantity": "2",
+      "unit": "pcs",
+      "unit_net": "190.00",
+      "discount_pct": "0",
+      "vat_pct": "19",
+      "line_net": "380.00"
+    },
+    {
+      "sku": "SHF-WAL-09",
+      "description": "Wall Shelf Set",
+      "quantity": "4",
+      "unit": "pcs",
+      "unit_net": "55.00",
+      "discount_pct": "5",
+      "vat_pct": "19",
+      "line_net": "209.00"
+    },
+    {
+      "sku": "WBD-MAG-10",
+      "description": "Magnetic Whiteboard",
+      "quantity": "1",
+      "unit": "pcs",
+      "unit_net": "160.00",
+      "discount_pct": "0",
+      "vat_pct": "19",
+      "line_net": "160.00"
+    },
+    {
+      "sku": "FTR-ADJ-11",
+      "description": "Adjustable Footrest",
+      "quantity": "5",
+      "unit": "pcs",
+      "unit_net": "30.00",
+      "discount_pct": "10",
+      "vat_pct": "19",
+      "line_net": "135.00"
+    },
+    {
+      "sku": "HDS-USB-12",
+      "description": "USB Headset",
+      "quantity": "8",
+      "unit": "pcs",
+      "unit_net": "65.00",
+      "discount_pct": "15",
+      "vat_pct": "19",
+      "line_net": "442.00"
+    },
+    {
+      "sku": "CBL-MGT-13",
+      "description": "Cable Management Tray",
+      "quantity": "6",
+      "unit": "pcs",
+      "unit_net": "20.00",
+      "discount_pct": "0",
+      "vat_pct": "19",
+      "line_net": "120.00"
+    },
+    {
+      "sku": "PLT-ART-14",
+      "description": "Artificial Desk Plant",
+      "quantity": "4",
+      "unit": "pcs",
+      "unit_net": "15.00",
+      "discount_pct": "5",
+      "vat_pct": "19",
+      "line_net": "57.00"
+    },
+    {
+      "sku": "BIN-REC-15",
+      "description": "Recycling Bin Set",
+      "quantity": "2",
+      "unit": "pcs",
+      "unit_net": "70.00",
+      "discount_pct": "10",
+      "vat_pct": "19",
+      "line_net": "126.00"
+    }
+  ],
+  "net_total": "4735.00",
+  "vat_total": "899.65",
+  "gross_total": "5634.65"
+}

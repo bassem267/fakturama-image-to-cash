@@ -116,7 +116,16 @@ def find_lines(img) -> tuple[list[int], list[int]]:
         if sorted(px[x, mid] for x in range(0, w, 7))[len(range(0, w, 7)) // 2] < DARK:
             continue  # a dark fill (selected row, highlighted header): gaps between letters look like lines
         bands += 1
-        vflags = [all(px[x, y] < DARK for y in band) for x in range(w)]
+        # a fill that covers only part of the band (Data views select a row only as wide as its
+        # columns) is masked out: inside it, gaps between light letters look like dark lines. The
+        # fill is found on the band's text-free top and bottom pixel rows.
+        fill = [False] * w
+        for y in (band[0], band[-1]):
+            for a, b in _runs([px[x, y] < DARK for x in range(w)]):
+                if b - a > MAX_LINE:
+                    for x in range(max(0, a - 2), min(w, b + 2)):
+                        fill[x] = True
+        vflags = [not fill[x] and all(px[x, y] < DARK for y in band) for x in range(w)]
         for x in _merge([(a + b - 1) // 2 for a, b in _runs(vflags) if b - a <= MAX_LINE]):
             near = next((k for k in hits if abs(k - x) <= 4), x)
             hits[near] = hits.get(near, 0) + 1

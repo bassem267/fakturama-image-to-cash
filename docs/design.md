@@ -1,5 +1,7 @@
 # Design: Fakturama image-to-cash automation
 
+> Section 3 is based on a UIA probe of Fakturama 2.2.1 (New Order editor, Select the address, Select a product) run on 2026-12-08, not on assumptions.
+
 ## 1. Goal and shape
 One order image in; one saved Order and one linked, correctly paid Invoice out. Master data (Debtor, Payment Method, VAT, Product) is created only when the Order's own selectors can't find an exact match. Every step is checked before the next one. When anything is ambiguous, the bot stops and says why rather than guessing.
 
@@ -7,8 +9,8 @@ The system has three parts, run in this order:
 
 ```
 image ──► 1. Extract ──► order.json ──► 2. Validate ──► 3. Drive Fakturama (UIA) ──► verified records + run log
-             (Windows OCR,               (arithmetic,        (Order-first state
-              or Claude vision)           formats, rules)      machine, read-back checks)
+             (2 free OCR engines,        (arithmetic,        (Order-first state
+              Claude optional)            formats, rules)      machine, read-back checks)
 ```
 
 Extraction and validation finish before Fakturama is touched, so a bad read never reaches the app.
@@ -17,7 +19,7 @@ Extraction and validation finish before Fakturama is touched, so a bad read neve
 Every extractor fills the same typed (pydantic) model: order date and external reference; company, contact, alias, e-mail, phone; billing and delivery address; payment method, paid status, payment date; per item SKU, description, quantity, unit, unit net, discount %, VAT %, line net; net, VAT and gross totals. Values are captured as printed; normalisation happens in code (dates to ISO, amounts to `Decimal`, "10%" to 10).
 
 Interchangeable extractors (`--extractor`); the default, **consensus**, runs two independent free OCR engines and compares them field by field:
-- **Windows OCR.** The built-in Windows OCR engine (no key, no cost, offline). Each value is found relative to the OCR box of its printed label (the nearest line below whose x-range overlaps), so no pixel positions are stored. The items table is split by its own vertical rule lines, each column named by its header, and every cell is re-read alone at 3× scale (a whole-page read garbled 3 of 16 item cells); confusable SKU letters get a second read. On the sample all 42 fields match the hand-verified fixture.
+- **Windows OCR.** The built-in Windows OCR engine (no key, no cost, offline). Each value is found relative to the OCR box of its printed label (the nearest line below whose x-range overlaps), so no pixel positions are stored. The items table is split by its own vertical rule lines, each column named by its header, and every cell is re-read alone at 3× scale (a whole-page read garbled 3 of 16 item cells); confusable SKU letters get a second read. A header title it misreads is re-read from its own cell, and a lone "1" that neither engine reads alone is read with a known word drawn in front of it. On the sample all 42 fields match the hand-verified fixture; on a synthetic 15-line order (`samples/01-long-order-image.png`) all fields match its fixture too.
 - **RapidOCR**, a second, independent engine (PaddleOCR models on ONNX Runtime, CPU, free), read with the same anchors. On the sample the two agree on 39 fields; 2 quantities are read only by Windows OCR and accepted by their format gate and the arithmetic.
 - **Claude vision, optional plug-in.** Same schema through structured output; used when `ANTHROPIC_API_KEY` is set. Handles unseen layouts, photos and scans far better than label anchoring, at the cost of an API call and non-determinism.
 - **Fixture, ground truth.** The hand-verified extraction next to the image; tests compare against it, and it runs the pipeline with no OCR or LLM.

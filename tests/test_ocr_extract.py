@@ -125,3 +125,42 @@ def test_consensus_of_both_engines_on_the_sample(sample_order):
     assert x.order == sample_order
     statuses = {f["status"] for f in x.report["fields"].values()}
     assert statuses <= {"agree", "single_source", "resolved_by_format", "resolved_by_arithmetic"}
+
+
+LONG_IMAGE = SAMPLES / "01-long-order-image.png"
+
+
+@pytest.mark.skipif(not (_windows_ocr_available() and _rapid_available()), reason="needs both OCR engines")
+def test_consensus_reads_the_15_line_order_exactly():
+    """The long-order fixture: Windows OCR misreads the 'SKU' header ('SW') and both engines drop the
+    lone '1' in row 10's Qty. The header cell is re-read alone, the digit behind a known word."""
+    import json
+
+    from order_bot.extract import extract_full
+    from order_bot.models import Order
+
+    want = Order.model_validate(json.loads((SAMPLES / "01-long-order.expected.json").read_text(encoding="utf-8")))
+    x = extract_full(LONG_IMAGE, "consensus")
+    assert x.order == want and len(x.order.items) == 15
+    assert "review" not in {f["status"] for f in x.report["fields"].values()}
+
+
+@pytest.mark.skipif(not _windows_ocr_available(), reason="needs Windows OCR (Windows.Media.Ocr)")
+def test_a_misread_header_title_is_read_again_from_its_cell():
+    from PIL import Image
+
+    from order_bot.extract.ocr_extract import read_header_cell
+
+    gray = Image.open(LONG_IMAGE).convert("L")
+    assert read_header_cell(gray, (148, 1402, 337, 1458)).upper() == "SKU"
+
+
+@pytest.mark.skipif(not _windows_ocr_available(), reason="needs Windows OCR (Windows.Media.Ocr)")
+def test_a_lone_one_is_read_behind_a_known_word():
+    from PIL import Image
+
+    from order_bot.extract.ocr_extract import read_cell_with_prefix
+
+    gray = Image.open(LONG_IMAGE).convert("L")
+    top = 1460 + 9 * 80  # row 10, Qty column
+    assert read_cell_with_prefix(gray, (728, top + 20, 785, top + 60)).text == "1"

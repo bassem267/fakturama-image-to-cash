@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from order_bot.extract.llm import RawAddress, RawItem, RawOrder, normalize
 from order_bot.fakturama.ocr import Box, Line, ocr_image
@@ -151,17 +151,34 @@ def vertical_rules(gray: Image.Image, top: int, bottom: int, dark: int = 235, co
     return [round(sum(r) / len(r)) for r in rules]
 
 
-def table_columns(gray: Image.Image, header: list[Line], body_top: int, body_bottom: int) -> list[Column]:
+def _column_title(text: str) -> str | None:
+    return next((name for title, name in COLUMNS.items() if key(text) == key(title)), None)  # "Unit net (EUR)" → UNITNET
+
+
+def read_header_cell(gray: Image.Image, box: Box, engine: str = "windows") -> str:
+    """Re-read one header cell alone: light text on a dark band is inverted first."""
+    cell = gray.crop(box)
+    if sum(cell.resize((1, 1), Image.BOX).tobytes()) < 128:
+        cell = ImageOps.invert(cell)
+    big = ImageOps.expand(cell.resize((cell.width * 3, cell.height * 3), Image.LANCZOS), border=40, fill=255)
+    return " ".join(ln.text for ln in ocr_image(big, engine)).strip()
+
+
+def table_columns(gray: Image.Image, header: list[Line], body_top: int, body_bottom: int,
+                  engine: str = "windows") -> list[Column]:
     rules = vertical_rules(gray, body_top, body_bottom)
     if len(rules) < 2:
         raise ExtractionError("items table: no column rules found")
+    top, bottom = min(ln.box[1] for ln in header) - 8, max(ln.box[3] for ln in header) + 8
     columns = []
     for left, right in zip(rules, rules[1:]):
         words = [ln for ln in header if left < (ln.box[0] + ln.box[2]) / 2 < right]
         text = " ".join(ln.text for ln in sorted(words, key=lambda ln: ln.box[1]))
-        for title, name in COLUMNS.items():
-            if key(text) == key(title):  # "Unit net (EUR)" → UNITNET
-                columns.append(Column(name, left, right))
+        name = _column_title(text)
+        if name is None and right - left > 20:  # a misread title ('SW' for 'SKU'): read the cell alone
+            name = _column_title(read_header_cell(gray, (left + 3, top, right - 3, bottom), engine))
+        if name is not None:
+            columns.append(Column(name, left, right))
     missing = set(COLUMNS.values()) - {c.field for c in columns}
     if missing:
         raise ExtractionError(f"items table: columns not found: {sorted(missing)}")
@@ -194,6 +211,35 @@ def read_cell(gray: Image.Image, box: Box, engine: str = "windows") -> Value:
     return Value(" ".join(ln.text for ln in lines).strip(), min(confs) if confs else None)
 
 
+PREFIX = "Qty"
+
+
+def read_cell_with_prefix(gray: Image.Image, box: Box, engine: str = "windows") -> Value:
+    """Last try for a cell no engine reads alone: a lone thin glyph ('1') is dropped by both OCR
+    engines, but read once a known word is drawn in front of it on the same line. The word is
+    then removed from the result. A few crop heights and word sizes are tried, first read wins."""
+    for grow in (0, 10, -4, 20):
+        x0, y0, x1, y1 = box
+        cell = gray.crop((x0, y0 - grow, x1, y1 + grow))
+        h = cell.height
+        for size in (0.45, 0.6, 0.35):
+            try:
+                f = ImageFont.truetype("segoeui.ttf", max(10, int(h * size)))
+            except OSError:
+                f = ImageFont.load_default()
+            w = int(f.getlength(PREFIX + "  ")) + 10
+            im = Image.new("L", (w + cell.width, h), 255)
+            ImageDraw.Draw(im).text((5, h / 2), PREFIX, font=f, fill=0, anchor="lm")
+            im.paste(cell, (w, 0))
+            big = ImageOps.expand(im.resize((im.width * 3, im.height * 3), Image.LANCZOS), border=40, fill=255)
+            lines = ocr_image(big, engine)
+            words = [x for x in " ".join(ln.text for ln in lines).split() if key(x) != key(PREFIX)]
+            if words:
+                confs = [ln.conf for ln in lines if ln.conf is not None]
+                return Value(" ".join(words), min(confs) if confs else None)
+    return Value("")
+
+
 def fix_identifier(gray: Image.Image, box: Box, text: str, engine: str = "windows") -> str:
     """Second read for identifier segments that contain letters OCR confuses with digits
     ('CHR-ERG-OI' for 'CHR-ERG-01'). Each such segment after a dash is re-read from a crop that
@@ -220,10 +266,11 @@ def fix_identifier(gray: Image.Image, box: Box, text: str, engine: str = "window
 def read_items(image: Image.Image, lines: list[Line], totals_top: int, engine: str = "windows") -> list[dict[str, Value]]:
     """One dict per item row: column name → cell value (raw text)."""
     gray = image.convert("L")
-    sku_header = find_label(lines, "SKU")
-    if sku_header is None:
+    # the header row is found from any title read right; a misread one is re-read in table_columns
+    anchor = find_label(lines, "SKU") or find_label(lines, "Description")
+    if anchor is None:
         raise ExtractionError("items table: header 'SKU' not found")
-    band = (sku_header.box[1] + sku_header.box[3]) / 2
+    band = (anchor.box[1] + anchor.box[3]) / 2
     header = [ln for ln in lines if abs((ln.box[1] + ln.box[3]) / 2 - band) <= 20]
     header_bottom = max(ln.box[3] for ln in header)
 
@@ -239,7 +286,7 @@ def read_items(image: Image.Image, lines: list[Line], totals_top: int, engine: s
     if not rows:
         raise ExtractionError("items table: no item rows found")
 
-    columns = table_columns(gray, header, header_bottom + 10, max(ln.box[3] for ln in rows[-1]) + 5)
+    columns = table_columns(gray, header, header_bottom + 10, max(ln.box[3] for ln in rows[-1]) + 5, engine)
     items = []
     for row in rows:
         top, bottom = min(ln.box[1] for ln in row) - 10, max(ln.box[3] for ln in row) + 10
@@ -251,6 +298,8 @@ def read_items(image: Image.Image, lines: list[Line], totals_top: int, engine: s
                 page = [ln for ln in row if box[0] <= (ln.box[0] + ln.box[2]) / 2 <= box[2]]
                 value = Value(" ".join(ln.text for ln in page), min((ln.conf for ln in page if ln.conf is not None),
                                                                      default=None))
+            if not value.text:  # a lone '1' is dropped even then: read it behind a known word
+                value = read_cell_with_prefix(gray, box, engine)
             if col.field == "sku" and value.text:
                 value = Value(fix_identifier(gray, box, value.text, engine), value.conf)
             cells[col.field] = value

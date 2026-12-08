@@ -47,8 +47,9 @@ def same_no(a: str | None, b: str | None) -> bool:
     from the Documents list (OCR) is compared with one read from the editor (UIA)."""
     if a is None or b is None:
         return a is b
-    fold = str.maketrans("OIL|", "0111")
-    return a.strip().upper().translate(fold) == b.strip().upper().translate(fold)
+    from order_bot.codes import fold_ocr  # dashes, spaces, O/0, I/1
+
+    return fold_ocr(a) == fold_ocr(b)
 
 
 def _one(rows: list, what: str):

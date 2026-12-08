@@ -45,6 +45,19 @@ def test_find_lines_with_selected_row_and_dark_header():
     assert all(any(abs(y - h) <= 4 for h in hlines) for y in (36, 76, 116, 156))
 
 
+def test_find_lines_with_a_row_selected_only_as_wide_as_its_columns():
+    """Data › VATs selects a row only up to its last column (live, 2026-12-08: 28 'columns' found)."""
+    img = _grid(width=900)
+    d = ImageDraw.Draw(img)
+    y0 = 36 + 40
+    d.rectangle((0, y0 + 1, 399, y0 + 39), fill=95)
+    for x in (100, 250):
+        d.line((x, y0 + 1, x, y0 + 39), fill=250)  # light separators inside the selection
+    d.text((110, y0 + 12), "VAT 19%   VAT 19%   19.00 %", fill=255)
+    _, vlines = find_lines(img)
+    assert vlines == [100, 250, 400]
+
+
 def test_find_lines_dialog_with_separators_in_header_only():
     _, vlines = find_lines(_grid(rows=1, row_seps=False))
     assert vlines == [100, 250, 400]
@@ -107,3 +120,13 @@ def test_canonical_no_undoes_ocr_swaps_in_the_digit_tail():
     assert canonical_no("INV000001", known) == "INV000001"
     assert canonical_no("INVOOOOOI", set()) == "INVOOOOOI"  # no width known: as read
     assert canonical_no("INVOICE", known) == "INVOICE"  # tail isn't number-shaped: as read
+
+
+def test_codes_read_with_typographic_dashes_and_spaces():
+    """Live, 2026-12-08: the Items grid read 'PLT—ART— 14' for PLT-ART-14 on line 14."""
+    from order_bot.codes import clean_code
+    from order_bot.flow.ensure import same_no
+
+    assert clean_code("PLT\u2014ART\u2014 14") == "PLT-ART-14"
+    assert fold_ocr("PLT\u2013ART-I4") == fold_ocr("PLT-ART-14")
+    assert same_no("PLT\u2014ART\u2014 14", "PLT-ART-14") and not same_no("PLT-ART-15", "PLT-ART-14")
