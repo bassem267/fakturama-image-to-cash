@@ -2,6 +2,8 @@
 
 A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation. The result is a saved, verified Order and a linked, paid Invoice. Two free local OCR engines read the image, so no API key is needed. Fakturama isn't touched until the order's arithmetic adds up, and the bot stops for manual review instead of guessing. On the live app, the sample order completed all 13 steps on a clean database, and a second run wrote nothing. Watch it: [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (2.5 min).
 
+I built this with an AI coding assistant (Claude). I set the direction and made the main design calls; the [decision record](docs/DECISIONS.md) explains each one.
+
 **Reading order:** this page, the [design doc](docs/design.md), the [code walkthrough](docs/CODE_WALKTHROUGH.md), then the [decision record](docs/DECISIONS.md).
 
 ## Demo
