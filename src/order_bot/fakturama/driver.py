@@ -21,10 +21,6 @@ from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, P
 from order_bot.models import Address, Debtor, LineItem
 
 
-def _todo(what: str):
-    raise NotImplementedError(what)
-
-
 def _maybe(probe):
     try:
         return probe()

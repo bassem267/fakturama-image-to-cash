@@ -185,7 +185,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             return stop(f"backup of the Fakturama data folder failed: {e}", {"data_dir": data_dir},
                         step="backup", brief="-", code=EXIT_PREFLIGHT)
 
-    ctx = {"order": order, "driver": driver, "skip_duplicate_check": args.skip_duplicate_check}
+    ctx = {"order": order, "driver": driver}
     result = runner.run(build_steps(order), ctx)
     summary = write_summary(out_dir, result, order, ctx, extraction.extractor, args.dry_run)
     if result.outcome is Outcome.MANUAL_REVIEW:
@@ -236,8 +236,6 @@ def main(argv: list[str] | None = None) -> int:
                               help="also run the preflight and Fakturama's read-only checks; no writes, no saves")
             mode.add_argument("--simulate", action="store_true",
                               help="run the whole flow against an in-memory Fakturama (no app needed)")
-            p.add_argument("--skip-duplicate-check", action="store_true",
-                           help="don't search Data › Documents for this Cust.Ref.; assume a fresh database (faster, knowingly unsafe)")
             p.add_argument("--backup", action="store_true", help="copy the Fakturama data folder into the run folder first")
             p.add_argument("--data-dir", help="Fakturama data folder for --backup (default: FAKTURAMA_DATA)")
     args = parser.parse_args(argv)

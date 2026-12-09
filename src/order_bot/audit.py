@@ -1,8 +1,9 @@
 """Audit trail (D-014): a run id, PII masking for logs, and summary.md at the end of a run.
 
-Logs (run.jsonl, console) never carry full personal data: e-mail, phone and street are partly
-masked. The full values stay only in the extraction artefacts inside the run folder
-(order.json, extraction.json), which a reviewer needs to check the run.
+The step log (run.jsonl) never carries full personal data: e-mail, phone and street are partly
+masked. The full values stay in the run folder's own files (order.json, extraction.json and, after
+a stop, manual_review.json), which a reviewer needs to check the run. The console report of a
+disputed field also shows the readers' raw values.
 """
 from __future__ import annotations
 

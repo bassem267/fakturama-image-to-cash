@@ -8,8 +8,9 @@ and upscaled. Whole-pane OCR was tried first and lost letters at cell borders ("
 "Company", the "First" of "First Name"); per-cell OCR reads them (live probe, 2026-12-08).
 
 Columns are matched by their header text, so a reordered or resized column still reads correctly.
-A grid longer than its pane is read page by page through the pane's own vertical scrollbar (UIA
-buttons "Page up"/"Page down", found by their fixed Win32 ids), overlapping pages merged.
+A grid longer than its pane is read view by view through the pane's own vertical scrollbar: its
+parts are found by their fixed Win32 ids and clicked at their UIA rectangles, Page up to reach the
+top and Line down to move on by whole rows (D-025). Overlapping views are merged.
 
 The pure parts (`find_lines`, `match_columns`, `fix_code`, `matches_shown`, `merge_pages`, and
 `read_all`/`scroll_to` over a fake pager) are unit-tested.
@@ -364,7 +365,7 @@ def merge_pages(acc: list[dict], page: list[dict]) -> list[dict]:
 
 
 def page(pane, part: str) -> bool:
-    """Press the pane's vertical scrollbar part (PAGE_UP / PAGE_DOWN). False if the grid has no
+    """Press a part of the pane's vertical scrollbar (PAGE_UP, LINE_DOWN). False if the grid has no
     vertical scrollbar, or the part isn't shown (Windows hides it when the thumb is at that end).
     The part is clicked at the centre of its runtime rectangle: NatTable's scrollbar accepts UIA
     Invoke without moving (checked live on 2.2.1), like the fields that ignore Value writes."""

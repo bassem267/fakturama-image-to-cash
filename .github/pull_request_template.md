@@ -6,4 +6,4 @@
 - [ ] No hardcoded screen coordinates
 - [ ] Ran against Fakturama (or say why not), evidence in `docs/evidence/` where useful
 - [ ] `docs/DECISIONS.md` updated if a design call was made
-- [ ] README "What's left" updated if scope was skipped
+- [ ] README "Limitations" updated if scope was skipped

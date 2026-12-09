@@ -26,14 +26,14 @@ Setting up Fakturama: `docs/setup-windows.md`. Live tests: `docs/testing.md`.
 ## Rules
 1. **No hardcoded coordinates.** Every click point comes from a UIA rectangle read at run time.
 2. **Stop instead of guessing.** Ambiguous or conflicting data raises `ManualReview(message, details)`. Never pick the closest row.
-3. **Verify every write.** Use `safety.write_and_verify`, and check the totals against the source before Save.
+3. **Verify every write.** Type through `LiveDriver._type` or `_combo`, which read the value back; give every step a verify; and check the totals against the source before Save.
 4. **Save once.** A step that clicks Save has `retries=0`.
 5. **Don't invent data.** If the image doesn't give a value, keep what Fakturama proposes.
 6. **Never commit secrets or data:** `.env`, API keys, virtual environments, installers or a Fakturama data folder. The databases in `docs/evidence/` are the one exception (D-024).
 
 ## Conventions
 - Money is `decimal.Decimal`, rounded half-up to 2 places. Never floats.
-- Every UI target goes in `fakturama/locators.py` under a semantic name. Flow code never contains a control name.
+- Every control the bot looks up goes in `fakturama/locators.py` under a semantic name. Flow code never contains a control name.
 - Flow behaviour is an ensure-step: check, act only if needed, verify. Write and test it on `FakeFakturama` first, including a crash and re-run, then implement it in `LiveDriver`.
 - Steps that only read set `writes=False`, so `--dry-run` runs them.
 - Logs never contain a full e-mail, phone number or street. Use `audit.Masker`.
@@ -41,7 +41,7 @@ Setting up Fakturama: `docs/setup-windows.md`. Live tests: `docs/testing.md`.
 - Run output goes to `runs/<run_id>/`, which git ignores. Evidence worth keeping goes in `docs/evidence/`.
 - Back up the Fakturama data folder before a live run that writes, and restore it afterwards.
 
-## Pull requests
-- Branch from `main` and open a pull request. Nothing is pushed to `main` directly.
-- Run `python -m pytest`, and say in the pull request whether the change was also run against the live app.
-- In the same pull request, update `docs/DECISIONS.md` for a design decision, and `README.md` and `memory/status.md` when the state changes.
+## Changes
+- Run `python -m pytest` before committing.
+- A change to live behaviour isn't done until it has run against Fakturama. Until then, say so in `memory/status.md`.
+- Record a design decision in `docs/DECISIONS.md`, and keep `README.md` and `memory/status.md` current.

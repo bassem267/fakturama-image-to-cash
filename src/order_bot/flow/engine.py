@@ -5,7 +5,7 @@
 
 so a run that crashed half-way is simply run again: finished steps are skipped, nothing is
 duplicated. Bounded retries, a JSON-lines audit log (one line per step: target, before, after,
-outcome, duration, screenshot) and a screenshot after every step. A step that can't be verified
+outcome, duration, screenshot) and a screenshot after every step that acted. A step that can't be verified
 never lets the next one start.
 
 Fail-safes checked around every step:

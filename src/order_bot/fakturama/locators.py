@@ -199,7 +199,3 @@ def resolve(root, key: str):
         case "nth_after_label":
             return L.nth_after_label(root, loc.name, loc.control, loc.index)
     raise ValueError(f"unknown strategy {loc.strategy!r}")
-
-
-def for_screen(screens: set[str]) -> dict[str, Loc]:
-    return {k: v for k, v in LOCATORS.items() if v.screen in screens}

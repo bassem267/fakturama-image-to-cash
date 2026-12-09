@@ -34,12 +34,7 @@ def _invoices(ctx: Ctx) -> list:
 
 
 def _documents(ctx: Ctx) -> list:
-    try:
-        return _drv(ctx).documents(ctx["order"].external_ref)
-    except NotImplementedError:
-        if ctx.get("skip_duplicate_check"):
-            return []  # --skip-duplicate-check: assume a fresh database, knowingly
-        raise
+    return _drv(ctx).documents(ctx["order"].external_ref)
 
 
 def same_no(a: str | None, b: str | None) -> bool:

@@ -163,12 +163,6 @@ def get_value(node: Node) -> str:
     return node.GetPattern(_auto().PatternId.ValuePattern).Value
 
 
-def set_value(node: Node, text: str) -> str:
-    """Set through ValuePattern and return what the control reports back (callers verify it)."""
-    node.GetPattern(_auto().PatternId.ValuePattern).SetValue(text)
-    return get_value(node)
-
-
 def rect(node: Node) -> tuple[int, int, int, int]:
     r = node.BoundingRectangle
     return (r.left, r.top, r.right, r.bottom)

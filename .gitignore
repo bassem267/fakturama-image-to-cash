@@ -22,6 +22,8 @@ secrets*
 setup/
 *.exe
 *.msi
+Fakturama-*.zip
+fakturama-data/
 
 # Run output
 logs/

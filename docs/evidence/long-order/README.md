@@ -12,7 +12,7 @@ python -m order_bot run samples\01-long-order-image.png
 
 | Folder | What |
 |---|---|
-| `clean-run/` | Run `20261209-152453-9869`: 38 steps OK and 1 already satisfied. `ensure_line_10` is the already-satisfied one: WBD-MAG-10 is 1 × 160.00 with no discount, which is what Fakturama fills in when the product is added. There is a screenshot after every step, plus `run.jsonl` (masked), `summary.md` and `preflight.txt` |
+| `clean-run/` | Run `20261209-152453-9869`: 38 steps OK and 1 already satisfied. `ensure_line_10` is the already-satisfied one: WBD-MAG-10 is 1 × 160.00 with no discount, which is what Fakturama fills in when the product is added. There is a screenshot after every step that acted (38), plus `run.jsonl` (masked), `summary.md` and `preflight.txt` |
 | `rerun/` | Run `20261209-161518-df11`: the same image again. 36 steps `already_satisfied` and 3 read-only checks; nothing written |
 | `fakturama-database/` | The HSQLDB files after both runs. The PC user's name in "modified by" is replaced with `bot`. In `preflight.txt` the local folder path is shortened to `<work>` |
 

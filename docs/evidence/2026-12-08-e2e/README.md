@@ -17,6 +17,6 @@ Result in Fakturama (Data › Documents, `clean-run/13-final_check.png`):
 - Invoice **INV000001**, follow-up of PO000001, paid with Bank Transfer on 18 Jul 2026, Value €678.30. Net 570.00, VAT 108.30.
 - Master data created: Debtor Northstar Office GmbH (Main address = Invoice role, a second address = Delivery role), payment method Bank Transfer (Credit transfer), VAT 19% (code S), products CHR-ERG-01 (gross 297.50) and MAT-DESK-02 (gross 47.60).
 
-The data is the synthetic sample order. The database holds Fakturama's own default placeholders (the embedded database's default admin entry and webshop placeholder) with "modified by" set to `bot`; nothing else. Kept by decision D-024. In `preflight.txt` the local folder path is shortened to `<work>`.
+The data is the synthetic sample order. The database holds Fakturama's own default placeholders (the embedded database's default admin entry and webshop placeholder) with "modified by" set to `bot`; nothing else. Kept by decision D-024. `summary.md` names `order.json` and `extraction.json`; those stay in the run folder and aren't copied here. The extracted order equals `samples/00-sample-order.expected.json`. In `preflight.txt` the local folder path is shortened to `<work>`.
 
 Fakturama's blockers on the brief's click path, with the run that hit them, are in [`../blockers/`](../blockers/) (D-018, D-026).

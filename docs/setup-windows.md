@@ -4,7 +4,7 @@ How Fakturama 2.2.1 and the bot were set up on the development PC (2026-12-08), 
 
 Folder layout used (only this repo is in git; `setup/` is git-ignored):
 ```
-<work>\order-bot\                  this repo
+<work>\fakturama-image-to-cash\   this repo
 <work>\setup\                      installer zip (not in git)
 <work>\setup\fakturama\app\        Fakturama install
 <work>\setup\fakturama-data\       Fakturama data folder (its database, templates, logs)
@@ -39,7 +39,7 @@ This can be done by hand, or by script (UIA, see `tools/probe/`):
 Start-Process "<work>\setup\fakturama\app\Fakturama.exe"
 python tools\probe\drive.py init "<work>\setup\fakturama-data"
 ```
-The main window title then reads `Fakturama - <work>\setup\fakturama-data`. The database starts empty (no contacts, products, VATs or payment methods), which is what the bot's creation branches expect.
+The main window title then reads `Fakturama - <work>\setup\fakturama-data`. The database starts empty (no contacts, products or payment methods, and one VAT, "Tax-free"), which is what the bot's creation branches expect.
 
 ### Currency: EUR
 A fresh data folder takes its currency from the Windows locale: on an English (UK) Windows it shows **£** (the preference `PREFERENCE_CURRENCY_LOCALE` is `en/GB`). Orders are in EUR, so before a real run:
@@ -47,17 +47,17 @@ A fresh data folder takes its currency from the Windows locale: on an English (U
 2. In Fakturama: **File › Preferences › General › Currency locale = Ireland**. The example next to it shows `€-1,234.57`; the preference is stored as `ga/IE`. Ireland keeps `.` as the decimal point, which the bot types (`250.00`). The combo is long: click it, then type `Ire` to jump there.
 3. OK, then restart Fakturama and open a New Order: Total shows `€0.00`.
 
-`python -m order_bot doctor` checks this (`currency` line) and every `run` stops before Fakturama is touched if the totals are not in €.
+`python -m order_bot doctor` checks this (`currency` line) when a document editor is open, and every `run` compares the currency at the totals check, before the Order is saved.
 
 ## 4. The bot
 ```powershell
-cd <work>\order-bot
+cd <work>\fakturama-image-to-cash
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 python -m pytest
 ```
-- Python 3.13. Dependencies (pydantic, anthropic, pillow, uiautomation, the Windows OCR `winrt-*` packages, pytest) come from `pyproject.toml`.
+- Python 3.13. Dependencies (pydantic, anthropic, pillow, uiautomation, the Windows OCR `winrt-*` packages, rapidocr-onnxruntime, pytest) come from `pyproject.toml`.
 - Image reading uses the OCR built into Windows: an OCR language must be installed (English normally is). Check with `Get-WindowsCapability -Online -Name Language.OCR*`.
 - An Anthropic API key is optional (`copy .env.example .env`, then set `ANTHROPIC_API_KEY`); without one the bot uses OCR.
 

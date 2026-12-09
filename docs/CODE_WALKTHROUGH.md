@@ -6,7 +6,7 @@ This is how the code fits together, in the order one run goes through it. Functi
 
 `python -m order_bot run samples\00-sample-order-image.png`
 
-1. **CLI.** `cli.main` (`src/order_bot/cli.py:187`) loads `.env` if there is one and dispatches to `cmd_run` (`cli.py:95`). The run gets an id and a folder, `runs/<run_id>/`.
+1. **CLI.** `cli.main` (`src/order_bot/cli.py:210`) loads `.env` if there is one and dispatches to `cmd_run` (`cli.py:110`). The run gets an id and a folder, `runs/<run_id>/`.
 2. **Extraction.** `extract.extract_full` (`extract/__init__.py:94`) picks the extractor. The default `auto` is `consensus`, which goes to `run_consensus` (`extract/__init__.py:51`).
    - Windows OCR and RapidOCR each read the image through `ocr_extract.read_fields` (`extract/ocr_extract.py:317`). Each produces a flat map of field paths, such as `items.0.sku`, to raw text.
    - Claude adds a third reading if `ANTHROPIC_API_KEY` is set.
@@ -16,13 +16,13 @@ This is how the code fits together, in the order one run goes through it. Functi
    - then a majority, when there are 3 or more readers;
    - then `_arithmetic` (`consensus.py:149`), which tries the combinations of disputed values and keeps the one that makes the order add up.
    - Anything still unsettled that is critical (`gates.is_critical`, `gates.py:38`) raises `NeedsReview`.
-4. **Normalise and validate.** The agreed text becomes a typed `Order` (`models.py`, pydantic, `Decimal` money). `validate.validate` (`extract/validate.py:28`) checks every line net, the net/VAT/gross totals, the payment date rule and the payment method. Any issue stops the run with exit code 2, before Fakturama is touched.
-5. **Preflight.** `doctor.run_checks` (`fakturama/doctor.py:145`) checks four things. If any fails, the run exits with code 4.
-   - Fakturama is running and its version is 2.2.1 (read from its plugin folder, because the exe has no version resource).
+4. **Normalise and validate.** The agreed text becomes a typed `Order` (`models.py`, pydantic, `Decimal` money). `validate.validate` (`extract/validate.py:28`) checks every line net, the net/VAT/gross totals and the payment date rule. The payment method is limited to the brief's three by the model itself. Any issue stops the run with exit code 2, before Fakturama is touched.
+5. **Preflight.** `doctor.run_checks` (`fakturama/doctor.py:146`) runs before Fakturama is touched. If a check fails, the run exits with code 4.
+   - Fakturama is running. A version other than 2.2.1 is a warning, not a stop (the version is read from its plugin folder, because the exe has no version resource).
    - It is in front, with no stray dialog.
-   - The currency is EUR and the date format is known.
-   - Every locator in `locators.py` resolves.
-6. **Ensure-steps.** `ensure.build_steps` (`flow/ensure.py:393`) turns the order into a list of `Step`s:
+   - When a document editor is open, the currency is EUR and the date format is known. On a fresh start both are skipped, and a wrong currency is caught at the totals check, before the Order is saved.
+   - `python -m order_bot doctor` adds the locator pass: every entry in `locators.py` that the current screen can show must resolve.
+6. **Ensure-steps.** `ensure.build_steps` (`flow/ensure.py:388`) turns the order into a list of `Step`s:
    - order open, header;
    - Debtor;
    - per item, a product step and a line step;
@@ -30,13 +30,13 @@ This is how the code fits together, in the order one run goes through it. Functi
    - final check.
    
    `engine.Runner.run` (`flow/engine.py:171`) runs them.
-7. **Each step.** `Runner._run_step` (`engine.py:233`):
+7. **Each step.** `Runner._run_step` (`engine.py:235`):
    1. calls the guard (Fakturama in front, no unexpected dialog);
    2. calls `ok(ctx)`; if it's already true, it logs `already_satisfied` and moves on;
    3. otherwise calls `act(ctx)`, then `ok(ctx)` again to verify.
    
    Retries are bounded, and a step that clicks Save has `retries=0`. A `ManualReview` raised anywhere stops the run. That writes `manual_review.json` and gives exit code 3.
-8. **Audit.** Every step writes one line to `run.jsonl` (`Runner.log`, `engine.py:143`): target, before, after, outcome, duration and screenshot. E-mail, phone and street are masked by `audit.Masker` (`audit.py:49`). At the end, `audit.write_summary` (`audit.py:77`) writes `summary.md`.
+8. **Audit.** Every step writes one line to `run.jsonl` (`Runner.log`, `engine.py:143`): target, before, after, outcome, duration and screenshot. E-mail, phone and street are masked by `audit.Masker` (`audit.py:50`). At the end, `audit.write_summary` (`audit.py:78`) writes `summary.md`.
 
 ## 2. Module by module
 
@@ -61,50 +61,50 @@ This is how the code fits together, in the order one run goes through it. Functi
 - **Rejected:** a local vision model as a third vote. Reviewers can't be expected to have a 6 GB GPU model (D-011).
 
 ### `fakturama/locator.py` and `locators.py`: finding controls
-- `locators.py` maps semantic names (`editor.cust_ref`, `dialog.select_product`, `toolbar.new_product`) to a strategy. `resolve` (`locators.py:178`) applies the strategy under a root node.
+- `locators.py` maps semantic names (`editor.cust_ref`, `dialog.select_product`, `toolbar.new_product`) to a strategy. `resolve` (`locators.py:179`) applies the strategy under a root node.
 - **Strategies in `locator.py`:**
-  - `by_name` (`:60`): Name and control type.
-  - `by_label` (`:68`): the next control of a type after a `Text` label.
-  - `nth_image_after_label` (`:90`): the picker icons.
-  - `nth_after_label` (`:270`).
-  - `rect_click` (`:176`): clicks the centre of the element's UIA rectangle, read just before the click.
-- **Typing:** `type_text` (`:217`) and `paste_text` (`:383`), because Fakturama ignores UIA Value writes. `type_date` (`:305`) handles the CDateTime fields part by part.
-- **Design choice:** one map of every UI target, checked by `doctor`. A UI change is a one-line fix there.
-- **Rejected:** AutomationIds (they are window handles that change every run) and stored coordinates.
+  - `by_name` (`:61`): Name and control type.
+  - `by_label` (`:69`): the next control of a type after a `Text` label.
+  - `nth_image_after_label` (`:91`): the picker icons.
+  - `nth_after_label` (`:302`).
+  - `rect_click` (`:207`): clicks the centre of the element's UIA rectangle, read just before the click.
+- **Typing:** `type_text` (`:249`) and `paste_text` (`:415`), because Fakturama ignores UIA Value writes. `type_date` (`:337`) handles the CDateTime fields part by part.
+- **Design choice:** one map of every control the bot looks up, checked by `doctor`. A UI change is a one-line fix there.
+- **Rejected:** AutomationIds (they are window handles that change every run; the scrollbar's fixed part ids are the one exception) and stored coordinates.
 
 ### `fakturama/grid.py`: reading NatTable grids
 - **Purpose:** UIA sees the Items grid and both selector lists as an empty pane, so they are read from pixels inside the pane's UIA rectangle.
 - **Key functions:**
-  - `capture` (`:256`).
-  - `find_lines` (`:90`): finds gridlines from pixel rows and columns that are mostly dark. It ignores the inside of a selected row's fill, including a fill that covers only part of the width.
-  - `read_grid` (`:271`): OCRs each cell alone and matches columns by header (`match_columns` `:138`).
-  - `read_stable` (`:301`): the same rows on two reads in a row.
-  - `read_all` (`:371`) and `scroll_to` (`:389`): scroll long grids by whole rows with the pane's own scrollbar (D-025).
+  - `capture` (`:272`).
+  - `find_lines` (`:94`): finds gridlines from pixel rows and columns that are mostly dark. It ignores the inside of a selected row's fill, including a fill that covers only part of the width.
+  - `read_grid` (`:287`): OCRs each cell alone and matches columns by header (`match_columns` `:141`).
+  - `read_stable` (`:319`): the same rows on two reads in a row.
+  - `read_all` (`:407`) and `scroll_to` (`:429`): scroll long grids by whole rows with the pane's own scrollbar (D-025).
 - **Design choice:** OCR is only for reading. Clicks still come from the cell boxes, which come from the pane's UIA rectangle.
 
 ### `fakturama/driver.py`: `LiveDriver`
 - **Purpose:** the `Driver` protocol (`flow/driver.py`) over the real app. The flow code never touches UIA directly.
-- **Documents and the header:** `documents` (`:143`) searches Data › Documents by Cust.Ref.; `open_new_order` (`:250`); `set_header` (`:272`).
+- **Documents and the header:** `documents` (`:139`) searches Data › Documents by Cust.Ref.; `open_new_order` (`:246`); `set_header` (`:268`).
 - **Debtor:**
-  - `find_contacts` (`:399`);
-  - `start_contact` (`:406`), `contact_payment_methods` (`:437`), `discard_contact` (`:441`), `finish_contact` (`:468`).
-- **Master data:** `create_payment_method` (`:638`), `vat_code` (`:661`), `create_vat` (`:676`), `create_product` (`:693`), which uses the toolbar button (D-018).
-- **Lines:** `select_product` (`:787`), `lines` (`:750`), `set_line` (`:768`).
-- **Totals and payment:** `totals` (`:826`), `payment` (`:831`), `set_payment` (`:849`).
-- `save` (`:291`) clicks Save once and waits for the editor tab to take the document's number as its title ("New Order" becomes "PO000001"), which only happens once it is saved.
+  - `find_contacts` (`:395`);
+  - `start_contact` (`:402`), `contact_payment_methods` (`:433`), `discard_contact` (`:437`), `finish_contact` (`:464`).
+- **Master data:** `create_payment_method` (`:634`), `vat_code` (`:657`), `create_vat` (`:672`), `create_product` (`:689`), which uses the toolbar button (D-018).
+- **Lines:** `select_product` (`:783`), `lines` (`:746`), `set_line` (`:764`).
+- **Totals and payment:** `totals` (`:822`), `payment` (`:827`), `set_payment` (`:845`).
+- `save` (`:287`) clicks Save once and waits for the editor tab to take the document's number as its title ("New Order" becomes "PO000001"), which only happens once it is saved.
 
 ### `flow/ensure.py`: the brief as ensure-steps
 - **Purpose:** each brief stage as `ok` (is it already done?) and `act` (do it).
-- **Debtor:** `ensure_debtor_selected` (`:136`) and `create_debtor` (`:161`).
-- **Product and line:** `ensure_product` (`:244`) and `ensure_line` (`:268`).
-- **Order and invoice:** `check_totals` (`:293`), `ensure_invoice` (`:323`), `ensure_payment` (`:358`), `final_check` (`:371`).
+- **Debtor:** `ensure_debtor_selected` (`:131`) and `create_debtor` (`:156`).
+- **Product and line:** `ensure_product` (`:239`) and `ensure_line` (`:263`).
+- **Order and invoice:** `check_totals` (`:288`), `ensure_invoice` (`:318`), `ensure_payment` (`:353`), `final_check` (`:366`).
 - **Design choice:** the steps run against an interface, so they are unit-tested on `flow/fake.py`, an in-memory Fakturama. That fake can also simulate a crash at any call.
 
 ### `fakturama/safety.py`, `doctor.py`, `audit.py`
-- `write_and_verify` (`safety.py:86`): type, read back, compare after Fakturama's formatting (`same_value` `:48`).
-- `check_totals` (`safety.py:97`) and `totals_mismatches` (`:62`): the totals check before Save.
-- `make_guard` (`:116`): the foreground/dialog guard before each step.
-- `backup_data_folder` (`:143`).
+- `same_value` (`safety.py:48`): compares a read-back with what was written, after Fakturama's formatting. `LiveDriver._type` (`driver.py:477`) and `_combo` (`driver.py:486`) call it after every typed field and dropdown.
+- `totals_mismatches` (`safety.py:62`): the totals check before Save, called from `check_totals` (`ensure.py:288`).
+- `make_guard` (`safety.py:86`): the foreground/dialog guard before each step.
+- `backup_data_folder` (`safety.py:113`): the `--backup` copy. It refuses a folder that contains the run folder.
 
 ## 3. The tricky parts
 
@@ -125,7 +125,7 @@ This is how the code fits together, in the order one run goes through it. Functi
 **O/0 and I/1 in SKUs (D-027).**
 - OCR reads `CHR-ERG-01` as `CHR-ERG-OI` now and then, and once read `PLT-ART-14` as `PLT—ART— 14`.
 - `codes.fold_ocr` (`codes.py:14`) normalises dashes, spaces, O/0 and I/1 before comparing.
-- `ensure.sku_matches` (`ensure.py:219`) accepts an exact match first. It accepts a folded match only if no other known SKU folds to the same thing. If two could, the run stops for review.
+- `ensure.sku_matches` (`ensure.py:214`) accepts an exact match first. It accepts a folded match only if no other known SKU folds to the same thing. If two could, the run stops for review.
 
 **Read-back.** Every typed value is read back and compared after Fakturama's formatting: "250" is shown as "€250.00", and "10" as "-10.00 %". A mismatch stops the run with the expected and actual values.
 
