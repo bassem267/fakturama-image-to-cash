@@ -12,7 +12,7 @@ A clean live run of the sample order, from an empty EUR database to a paid Invoi
 The video comes from that run's own recording (`tools/record_demo.py`: the screen plus a cursor track). `tools/make_demo_video.py` adds the zooms, cursor, captions and cards; nothing is edited by hand.
 
 ## Quick start
-Windows 10/11, Python 3.13. This runs the whole flow on an in-memory Fakturama, so the app isn't needed:
+Windows 10/11, Python 3.13, in PowerShell. This runs the whole flow on an in-memory Fakturama, so the app isn't needed:
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
@@ -20,6 +20,9 @@ pip install -r requirements.txt
 python -m pytest
 python -m order_bot run samples\00-sample-order-image.png --simulate
 ```
+- If several Python versions are installed, create the venv with `py -3.13 -m venv .venv`.
+- If PowerShell refuses to run `activate` because scripts are disabled, run `Set-ExecutionPolicy -Scope Process Bypass` first. It applies to that window only.
+- `pip install` downloads about 360 MB (OCR models included) and took about 6 minutes on a home connection. No API key is needed.
 
 Against the real app, with Fakturama 2.2.1 open and set to **EUR** ([`docs/setup-windows.md`](docs/setup-windows.md)):
 ```powershell
