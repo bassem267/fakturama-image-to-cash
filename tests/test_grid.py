@@ -130,3 +130,25 @@ def test_codes_read_with_typographic_dashes_and_spaces():
     assert clean_code("PLT\u2014ART\u2014 14") == "PLT-ART-14"
     assert fold_ocr("PLT\u2013ART-I4") == fold_ocr("PLT-ART-14")
     assert same_no("PLT\u2014ART\u2014 14", "PLT-ART-14") and not same_no("PLT-ART-15", "PLT-ART-14")
+
+
+def test_page_clicks_the_scrollbar_part_instead_of_invoking_it(monkeypatch):
+    """NatTable's scrollbar ignores UIA Invoke (seen live), so a page is a click on the part."""
+    from order_bot.fakturama import grid, locator
+
+    class N:
+        def __init__(self, ctype="", name="", aid="", kids=()):
+            self.ControlTypeName, self.Name, self.AutomationId, self.kids = ctype, name, aid, list(kids)
+
+        def GetChildren(self):
+            return self.kids
+
+    part = N("ButtonControl", "Page up", grid.PAGE_UP)
+    pane = N("PaneControl", kids=[N("ScrollBarControl", "Vertical", kids=[part])])
+    clicked, invoked = [], []
+    monkeypatch.setattr(locator, "rect_click", clicked.append)
+    monkeypatch.setattr(locator, "invoke", invoked.append)
+    monkeypatch.setattr(grid.time, "sleep", lambda s: None)
+    assert grid.page(pane, grid.PAGE_UP) is True
+    assert clicked == [part] and invoked == []
+    assert grid.page(pane, grid.PAGE_DOWN) is False

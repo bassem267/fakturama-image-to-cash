@@ -407,6 +407,8 @@ def build_steps(order: Order) -> list[Step]:
                           target=f"{item.sku} (VAT {item.vat_pct}% if created)"))
         ok, act = ensure_line(item)
         steps.append(Step(f"ensure_line_{n}", act, check=ok, brief_ref="3.13-3.16",
+                          # live: the check and the verify each read the whole grid, ~2 s a line
+                          timeout=60 + 10 * len(order.items),
                           target=f"{item.sku} × {item.quantity} @ {item.unit_net} −{item.discount_pct}%",
                           observe=lambda c, s=item.sku: [str(ln) for ln in _drv(c).lines() if same_no(ln.sku, s)]))
     steps += [

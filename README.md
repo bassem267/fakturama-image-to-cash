@@ -1,6 +1,13 @@
 # Fakturama order bot
 
-A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation: a saved, verified Order and its linked Invoice. Extraction is free by default (two OCR engines, the built-in Windows OCR and RapidOCR, compared field by field; no API key), with Claude vision as an optional extra vote; deterministic arithmetic checks gate everything before Fakturama is touched. Design: [`docs/design.md`](docs/design.md); decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation: a saved, verified Order and its linked Invoice. Extraction is free by default (two OCR engines, the built-in Windows OCR and RapidOCR, compared field by field; no API key), with Claude vision as an optional extra vote; deterministic arithmetic checks gate everything before Fakturama is touched. Design: [`docs/design.md`](docs/design.md); code walkthrough: [`docs/CODE_WALKTHROUGH.md`](docs/CODE_WALKTHROUGH.md); decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+## Demo
+A clean live run of the sample order, from an empty EUR database to a paid Invoice: [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (2.5 min, 1080p). Waits are sped up and marked "fast-forward"; everything else is the bot driving Fakturama in real time.
+
+[![The bot entering a line in Fakturama](docs/demo/demo.gif)](docs/demo/demo.mp4)
+
+The video comes from that run's own recording (`tools/record_demo.py`: the screen plus a cursor track). `tools/make_demo_video.py` adds the zooms, cursor, captions and cards; nothing is edited by hand.
 
 ## Layout
 | Path | Purpose |
@@ -28,6 +35,7 @@ A Python bot that reads an order image and enters it into the Fakturama 2.2.1 de
 | `docs/setup-windows.md` | How Fakturama 2.2.1 and the bot were installed, step by step |
 | `tools/probe/`, `docs/probe/` | UIA probe scripts and their dumps and screenshots of Fakturama |
 | `tools/annotate_evidence.py`, `tools/make_long_order.py` | Draw the annotated README screenshots; render the 15-line test order and its fixture |
+| `tools/record_demo.py`, `tools/make_demo_video.py`, `docs/demo/` | Record a live run with its cursor track; turn it into the demo video |
 | `docs/evidence/` | The final end-to-end runs on the live app (the sample, `2026-12-08-e2e/`; the 15-line order, `long-order/`): step screenshots, masked log, summary, the resulting Fakturama database; `blockers/` shows where Fakturama blocks the brief's clicks; `annotated/` the README screenshots |
 | `tests/` | pytest, three levels (`docs/testing.md`): unit always; `--live` locator smoke; `--e2e` end to end |
 
@@ -136,17 +144,18 @@ The final live run, annotated (`docs/evidence/annotated/`, made by `tools/annota
 | ![Stage 5](docs/evidence/annotated/5-invoice-paid.png) | ![Final check](docs/evidence/annotated/6-final-check.png) |
 
 ## What's left
-- **Long orders:** the Items grid is now read page by page through its own scrollbar (D-025, unit-tested; a 15-line order runs end to end in `--simulate`). It hasn't been run live on a 13+ line order yet.
+- **Long orders** are proven live once: a 15-line order on a window sized so the grid scrolls, then a re-run that wrote nothing ([`docs/evidence/long-order/`](docs/evidence/long-order/)). Still to run live: the unpaid and existing-Debtor-with-different-address variants.
 - OCR extraction is tuned on one layout (labelled fields, ruled items table); other layouts need Claude or new anchors.
 - Claude vision has not been run against the API (no credits).
 - Tested on one machine (Windows 11, 200 % scaling, English UI). Other scalings and languages need a `doctor` pass and probably new header names.
 - `doctor` checks the order editor, selector and main-window locators; the master-data editors' locators were checked in the live runs only (opening an editor just to check would leave a dirty tab).
 
 ## If I had 3 more hours
-Draft answer to the brief's written question, most valuable first:
-1. **Prove the long-order path live.** Run a 15-line order through the real app (paging through the Items grid), and the unpaid and existing-Debtor variants; keep their runs as evidence next to the first.
-2. **Close the two Fakturama gaps upstream or in config:** ask whether the left-panel New product error (D-018) and the Debtor's Payment list being filled only on open (D-026) are known 2.2.1 bugs, and drop the workarounds if a later version fixes them.
-3. **More image variants.** A handful of differently laid-out, photographed and skewed orders as fixtures, to measure the consensus extraction instead of trusting one sample, and gates tuned on what fails.
-4. **Run it as a service.** A job queue (one Fakturama per worker; a run is already resumable by Cust.Ref.), a small review UI over `manual_review.json` that lets a person fix a field and resume, and metrics per step (duration, retries, stops by reason) from `run.jsonl`.
-5. **Locator versioning.** Key `locators.py` by Fakturama version and UI language, and have `doctor` pick the map, so an update is a new map plus a `doctor` run rather than a code change.
-6. **Harden the grid reader.** Read NatTable cell values through keyboard copy where Fakturama allows it, and keep OCR as the check, to remove the O/0 and truncation handling.
+In order of value:
+1. **Run the unpaid and existing-Debtor variants live.** The code paths are unit-tested, but only a live run proves them against the real app.
+2. **Collect ten real-looking order images** (other layouts, photos, skewed scans) as fixtures. One sample can't tell me how often consensus stops or misreads.
+3. **Add a small review screen for `manual_review.json`.** Today a stop needs someone to read JSON. A person should be able to fix one field and resume the run.
+4. **Key `locators.py` by Fakturama version and UI language.** An update or a German UI should be a new map and a `doctor` run, not a code change.
+5. **Read NatTable cells by keyboard copy where Fakturama allows it.** OCR would then only double-check the values, so most of the O/0 and truncation handling would go away.
+6. **Report the two 2.2.1 bugs I worked around** (D-018, D-026). If a later version fixes them, the workarounds can come out.
+7. **Run it as a queue with one Fakturama per worker.** A run already resumes by Cust.Ref., so the queue would just need retries and per-step metrics from `run.jsonl`.

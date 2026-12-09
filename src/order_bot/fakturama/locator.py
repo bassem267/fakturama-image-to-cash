@@ -173,8 +173,46 @@ def rect(node: Node) -> tuple[int, int, int, int]:
     return (r.left, r.top, r.right, r.bottom)
 
 
+def _vertical_bar(node: Node, levels: int = 12):
+    """The vertical scrollbar of the nearest scrolled ancestor (an editor's form), if any."""
+    p = node.GetParentControl()
+    for _ in range(levels):
+        if p is None:
+            return None
+        bars = [c for c in p.GetChildren() if c.ControlTypeName == "ScrollBarControl" and c.Name == "Vertical"]
+        if len(bars) == 1:
+            return bars[0]
+        p = p.GetParentControl()
+    return None
+
+
+def scroll_into_view(node: Node, max_steps: int = 60, pause: float = 0.15) -> None:
+    """Scroll the nearest scrolled ancestor until the element is inside its visible band. SWT
+    forms don't scroll to a control that gets focus, and a click must land on the control itself:
+    in a short window the Debtor's address type button sits under the docked Documents view."""
+    bar = _vertical_bar(node)
+    if bar is None:
+        return
+    _, view_top, _, view_bottom = rect(bar)
+    for _ in range(max_steps):
+        _, top, _, bottom = rect(node)
+        if bottom > view_bottom:
+            part = "DownButton"
+        elif top < view_top:
+            part = "UpButton"
+        else:
+            return
+        buttons = [c for c in bar.GetChildren() if c.AutomationId == part]
+        if len(buttons) != 1:
+            return
+        left, t, right, b = rect(buttons[0])
+        _auto().Click((left + right) // 2, (t + b) // 2, waitTime=pause)
+
+
 def rect_click(node: Node) -> None:
-    """Tier 3 click: the centre of the element's own rectangle, read now, never a stored coordinate."""
+    """Tier 3 click: the centre of the element's own rectangle, read now, never a stored coordinate.
+    An element outside its form's visible band is scrolled into view first."""
+    scroll_into_view(node)
     left, top, right, bottom = rect(node)
     if right <= left or bottom <= top:
         raise NotFound(f"{node.ControlTypeName} has an empty rectangle (off screen or hidden)")

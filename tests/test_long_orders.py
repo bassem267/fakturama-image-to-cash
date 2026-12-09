@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from order_bot import cli
-from order_bot.fakturama.grid import PAGE_DOWN, PAGE_UP, Row, merge_pages, read_all, scroll_to
+from order_bot.fakturama.grid import LINE_DOWN, PAGE_DOWN, PAGE_UP, Row, merge_pages, read_all, scroll_to
 from order_bot.flow.engine import Outcome, Runner
 from order_bot.flow.ensure import build_steps
 from order_bot.flow.fake import FakeFakturama
@@ -36,10 +36,43 @@ class FakeGrid:
             self.top = max(0, self.top - step)
         elif part == PAGE_DOWN and self.top < self.max_top():
             self.top = min(self.max_top(), self.top + step)
+        elif part == LINE_DOWN:
+            self.top = min(self.max_top(), self.top + 1)  # the button stays shown at the end
         else:
             return False  # Windows hides the part at that end
         self.pages += 1
         return True
+
+
+class ClippedGrid(FakeGrid):
+    """As Fakturama's: a half row shows under the last whole one, and the end view is aligned to
+    the last row, so there the row above the first whole one is cut off under the header. Page
+    down moves by pixels, so it would leave the view between rows: it is never used."""
+
+    def read(self, pane, columns):
+        rows = super().read(pane, columns)
+        if self.top + self.visible < len(self.lines):
+            rows.append(Row({"Item No.": "1 VIOL"}, (0, 210, 100, 220), clipped=True))
+        if self.top == self.max_top() and self.top > 0:
+            rows.insert(0, Row({"Item No.": "r. nil 1 no"}, (0, -10, 100, 0), clipped=True))
+        return rows
+
+    def pager(self, pane, part) -> bool:
+        assert part != PAGE_DOWN, "page down leaves the view between rows"
+        return super().pager(pane, part)
+
+
+@pytest.mark.parametrize("n", [8, 15, 16, 30])
+def test_read_all_reads_every_row_whole_once(n):
+    g = ClippedGrid(n, visible=7)
+    rows = read_all(None, ["Item No."], read=g.read, pager=g.pager)
+    assert [r.cells["Item No."] for r in rows] == [f"SKU-{i:02d}" for i in range(1, n + 1)]
+
+
+def test_scroll_to_reaches_the_last_row_line_by_line():
+    g = ClippedGrid(16, visible=7)
+    row = scroll_to(None, ["Item No."], lambda r: r.cells["Item No."] == "SKU-16", read=g.read, pager=g.pager)
+    assert row.cells["Item No."] == "SKU-16"
 
 
 @pytest.mark.parametrize("n", [1, 12, 13, 30])

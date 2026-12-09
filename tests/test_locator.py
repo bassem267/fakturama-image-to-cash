@@ -104,3 +104,48 @@ def test_same_element_uses_runtime_ids_for_fresh_wrappers():
 
     assert same_element(Wrapper([42, 1]), Wrapper([42, 1]))
     assert not same_element(Wrapper([42, 1]), Wrapper([42, 2]))
+
+
+def test_rect_click_scrolls_a_control_below_the_form_into_view(monkeypatch):
+    """Live, 2026-12-09: in a short window the Debtor's address type button sat under the docked
+    Documents view; the click must scroll the form first, with the form's own scrollbar."""
+    from types import SimpleNamespace as NS
+
+    from order_bot.fakturama import locator
+
+    def r(l, t, rr, b):
+        return NS(left=l, top=t, right=rr, bottom=b)
+
+    class N:
+        def __init__(self, ctype, name="", aid="", box=(0, 0, 0, 0), kids=()):
+            self.ControlTypeName, self.Name, self.AutomationId = ctype, name, aid
+            self.box, self.kids, self.parent = list(box), list(kids), None
+            for k in self.kids:
+                k.parent = self
+
+        @property
+        def BoundingRectangle(self):
+            return r(*self.box)
+
+        def GetChildren(self):
+            return self.kids
+
+        def GetParentControl(self):
+            return self.parent
+
+    button = N("ButtonControl", box=(1700, 1000, 1740, 1040))
+    down = N("ButtonControl", "Line down", "DownButton", box=(2747, 880, 2781, 920))
+    bar = N("ScrollBarControl", "Vertical", box=(2747, 275, 2781, 921), kids=[down])
+    N("PaneControl", kids=[N("PaneControl", kids=[button]), bar])
+    clicks = []
+
+    def click(x, y, waitTime=0):
+        clicks.append((x, y))
+        if (x, y) == (2764, 900):  # Line down: the form moves up one step
+            button.box[1] -= 40
+            button.box[3] -= 40
+
+    monkeypatch.setattr(locator, "_auto", lambda: NS(Click=click))
+    locator.rect_click(button)
+    assert clicks[:-1] == [(2764, 900)] * 3 and button.box[3] <= 921
+    assert clicks[-1] == (1720, (button.box[1] + button.box[3]) // 2)

@@ -31,6 +31,7 @@ class Row:
     box: Box  # screen rectangle of the row: its centre is where to click to select it
     cell_boxes: dict[str, Box] | None = None  # screen rectangle of each wanted cell (to edit it)
     page: int = 0  # read_all: which page it was read on; boxes are only valid while that page shows
+    clipped: bool = False  # cut off by the header or the pane's bottom edge (a scrolled grid)
 
     @property
     def center(self) -> tuple[int, int]:
@@ -287,6 +288,7 @@ def read_grid(pane, columns: list[str]) -> list[Row]:
     headers = [_ocr_cell(img, (x0, top_y, x1, hlines[0])) for x0, x1 in cells_x]
     where = match_columns(headers, columns)
     rows: list[Row] = []
+    full = max((b - a for a, b in zip(hlines, hlines[1:])), default=0)  # rows are all one height
     for y0, y1 in zip(hlines, hlines[1:]):
         if y1 - y0 < 12:
             continue  # border lines under the last row
@@ -294,7 +296,8 @@ def read_grid(pane, columns: list[str]) -> list[Row]:
         if not any(cells.values()):
             continue  # list views draw empty rows down to the bottom
         boxes = {col: (left + cells_x[i][0], top + y0, left + cells_x[i][1], top + y1) for col, i in where.items()}
-        rows.append(Row(cells, (left + cells_x[0][0], top + y0, left + vlines[-1], top + y1), boxes))  # drawn columns only
+        rows.append(Row(cells, (left + cells_x[0][0], top + y0, left + vlines[-1], top + y1), boxes,  # drawn columns only
+                        clipped=y1 - y0 < 0.85 * full))
     return rows
 
 
@@ -331,6 +334,7 @@ def click_row(row: Row, double: bool = False) -> None:
 # --- grids longer than their pane -------------------------------------------------------------------
 
 PAGE_UP, PAGE_DOWN = "UpPageButton", "DownPageButton"  # Win32 scrollbar part ids (fixed, not runtime ids)
+LINE_DOWN = "DownButton"
 MAX_PAGES = 50
 
 
@@ -347,7 +351,9 @@ def merge_pages(acc: list[dict], page: list[dict]) -> list[dict]:
 
 def page(pane, part: str) -> bool:
     """Press the pane's vertical scrollbar part (PAGE_UP / PAGE_DOWN). False if the grid has no
-    vertical scrollbar, or the part isn't shown (Windows hides it when the thumb is at that end)."""
+    vertical scrollbar, or the part isn't shown (Windows hides it when the thumb is at that end).
+    The part is clicked at the centre of its runtime rectangle: NatTable's scrollbar accepts UIA
+    Invoke without moving (checked live on 2.2.1), like the fields that ignore Value writes."""
     from order_bot.fakturama import locator as L
 
     bars = [n for n in L.walk(pane) if n.ControlTypeName == "ScrollBarControl" and n.Name == "Vertical"]
@@ -356,7 +362,7 @@ def page(pane, part: str) -> bool:
     parts = [c for c in bars[0].GetChildren() if c.AutomationId == part]
     if len(parts) != 1:
         return False
-    L.invoke(parts[0])
+    L.rect_click(parts[0])
     time.sleep(0.4)
     return True
 
@@ -368,36 +374,58 @@ def _to_top(pane, pager) -> None:
     raise LookupError(f"grid still scrolling up after {MAX_PAGES} pages")
 
 
+def _whole(rows: list[Row]) -> list[Row]:
+    return [r for r in rows if not r.clipped]
+
+
+def _advance(pane, pager, shown: int) -> bool:
+    """Scroll down by `shown - 1` rows with the Line down button, so the last whole row stays in
+    view. Page down isn't used: NatTable pages by pixels, so a row can end up cut off at the
+    bottom of one page and at the top of the next, and never be read whole (seen live). From the
+    top, line steps keep the view aligned to rows."""
+    for i in range(max(1, shown - 1)):
+        if not pager(pane, LINE_DOWN):
+            return i > 0
+    return True
+
+
 def read_all(pane, columns: list[str], read=read_stable, pager=page) -> list[Row]:
-    """Every row of the grid: from the top, one page at a time, until a page-down shows nothing new.
-    Rows keep the page they were read on (`Row.page`); to click one, use `scroll_to`."""
+    """Every row of the grid: from the top, one view at a time, until scrolling shows nothing new.
+    Rows keep the view they were read on (`Row.page`); to click one, use `scroll_to`. A row the
+    pane cuts off is skipped: its text is half drawn, and a later view shows it whole (the last
+    view ends on the last row, so it cuts the top row instead)."""
     _to_top(pane, pager)
-    rows = read(pane, columns)
+    rows = _whole(read(pane, columns))
+    shown = len(rows)
     for n in range(1, MAX_PAGES + 1):
-        if not pager(pane, PAGE_DOWN):
+        if not _advance(pane, pager, shown):
             return rows
-        shown = read(pane, columns)
-        fresh = merge_pages([r.cells for r in rows], [r.cells for r in shown])
+        view = _whole(read(pane, columns))
+        fresh = merge_pages([r.cells for r in rows], [r.cells for r in view])
         if not fresh:
             return rows
-        for r in shown[len(shown) - len(fresh):]:
+        for r in view[len(view) - len(fresh):]:
             r.page = n
             rows.append(r)
+        shown = len(view)
     raise LookupError(f"grid still scrolling down after {MAX_PAGES} pages")
 
 
 def scroll_to(pane, columns: list[str], want, read=read_stable, pager=page) -> Row:
     """Bring the one row where `want(row)` holds into view and return it (boxes valid now). The
     current view is tried first. LookupError if no row, or more than one, matches."""
-    rows = read(pane, columns)
+    rows = _whole(read(pane, columns))
     hits = [r for r in rows if want(r)]
     if not hits:
         _to_top(pane, pager)
+        last = None
         for _ in range(MAX_PAGES + 1):
-            rows = read(pane, columns)
+            rows = _whole(read(pane, columns))
             hits = [r for r in rows if want(r)]
-            if hits or not pager(pane, PAGE_DOWN):
-                break
+            cells = [r.cells for r in rows]
+            if hits or cells == last or not _advance(pane, pager, len(rows)):
+                break  # found, at the end (the view didn't move), or no scrollbar
+            last = cells
     if len(hits) != 1:
         raise LookupError(f"{len(hits)} matching rows in view")
     return hits[0]
