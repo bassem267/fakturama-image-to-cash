@@ -184,6 +184,8 @@ class Runner:
                                          target=step.target or None, outcome=Outcome.ALREADY)
                                 ctx.setdefault("_already_satisfied", []).append(step.name)
                                 continue
+                        except ManualReview as e:  # e.g. two Orders with this Cust.Ref.: a real run would stop here too
+                            return self._stop(result, step, str(e), e.details)
                         except Exception as e:
                             self.log(event="dry_run_check_failed", step=step.name, error=f"{type(e).__name__}: {e}")
                     skipped_write = True  # later steps depend on writes that didn't happen

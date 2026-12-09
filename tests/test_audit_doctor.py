@@ -60,3 +60,11 @@ def test_every_locator_has_a_known_strategy_and_screen():
     for key, loc in LOCATORS.items():
         assert loc.strategy in get_args(Strategy), key
         assert loc.screen in get_args(Screen), key
+
+
+def test_dialogs_fakturama_raises_by_itself_are_not_expected_at_rest():
+    """doctor resolves every "main" locator on an idle Fakturama, so a dialog that only appears
+    mid-flow must not be one of them: it would fail the check on a healthy app."""
+    for key in ("dialog.save_parts", "dialog.information"):
+        assert LOCATORS[key].screen == "prompt", key
+    assert [k for k, loc in LOCATORS.items() if loc.screen == "main" and loc.control == "WindowControl"] == []

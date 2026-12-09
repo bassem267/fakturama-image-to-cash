@@ -14,8 +14,9 @@ Run modes:
                    every write, and a kill switch: a file named STOP in the run folder stops it
 Every run writes runs/<run_id>/: run.jsonl (masked), summary.md, order.json, screenshots.
 Any stop writes manual_review.json and exits non-zero:
-  2 = extraction/validation needs review, 3 = the Fakturama flow stopped for review,
-  4 = preflight failed (Fakturama not ready; see `doctor`).
+  2 = the order could not be read, or extraction/validation needs review,
+  3 = the Fakturama flow stopped for review,
+  4 = preflight failed (Fakturama not ready, see `doctor`) or the --backup could not be taken.
 """
 from __future__ import annotations
 
@@ -40,8 +41,19 @@ def _screenshot(path: Path) -> None:
     ImageGrab.grab(bbox=L.rect(L.main_window(timeout=2)), all_screens=True).save(path)
 
 
+class Unreadable(Exception):
+    """The order could not be read at all: a missing or malformed file, or an image a reader can't parse."""
+
+
 def _extract(args: argparse.Namespace):
-    """→ Extraction, or raises NeedsReview."""
+    """→ Extraction, or raises NeedsReview (readers disagree) or Unreadable (nothing usable was read)."""
+    try:
+        return _read_order(args)
+    except (OSError, ValueError, RuntimeError) as e:  # pydantic's ValidationError and ExtractionError are ValueErrors
+        raise Unreadable(f"{type(e).__name__}: {e}") from e
+
+
+def _read_order(args: argparse.Namespace):
     from order_bot.extract import Extraction, extract_full, resolve
 
     if args.order_json:
@@ -68,6 +80,9 @@ def cmd_extract(args: argparse.Namespace) -> int:
 
     try:
         extraction = _extract(args)
+    except Unreadable as e:
+        print(f"MANUAL REVIEW: the order could not be read: {e}", file=sys.stderr)
+        return EXIT_EXTRACTION_REVIEW
     except NeedsReview as e:
         _print_report_summary(e.report)
         print(f"MANUAL REVIEW: {e}", file=sys.stderr)
@@ -109,8 +124,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(review_summary(result))
         return code
 
+    data_dir = args.data_dir or os.environ.get("FAKTURAMA_DATA", "")
+    wants_backup = args.backup and not args.dry_run and not args.simulate
+    if wants_backup and not data_dir:  # checked first: no point reading the image for a run that can't start
+        return stop("--backup needs Fakturama's data folder: pass --data-dir or set FAKTURAMA_DATA", {},
+                    step="backup", brief="-", code=EXIT_PREFLIGHT)
+
     try:
         extraction = _extract(args)
+    except Unreadable as e:
+        return stop(f"the order could not be read: {e}", {"image": args.image, "order_json": args.order_json})
     except NeedsReview as e:
         (out_dir / "extraction.json").write_text(json.dumps(e.report, indent=2, ensure_ascii=False), encoding="utf-8")
         return stop(str(e), {"extraction_report": "extraction.json",
@@ -153,14 +176,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     runner.log(event="extracted", extractor=extraction.extractor, external_ref=order.external_ref,
                items=len(order.items), source_customer_id=order.debtor.source_customer_id)  # D-005: logged only
 
-    if args.backup and not args.dry_run and not args.simulate:
+    if wants_backup:
         from order_bot.fakturama.safety import backup_data_folder
 
-        data_dir = Path(args.data_dir or os.environ.get("FAKTURAMA_DATA", ""))
         try:
-            runner.log(event="backup", path=str(backup_data_folder(data_dir, out_dir)))
-        except OSError as e:
-            return stop(f"backup of the Fakturama data folder failed: {e}", {"data_dir": str(data_dir)})
+            runner.log(event="backup", path=str(backup_data_folder(Path(data_dir), out_dir)))
+        except (OSError, ValueError) as e:
+            return stop(f"backup of the Fakturama data folder failed: {e}", {"data_dir": data_dir},
+                        step="backup", brief="-", code=EXIT_PREFLIGHT)
 
     ctx = {"order": order, "driver": driver, "skip_duplicate_check": args.skip_duplicate_check}
     result = runner.run(build_steps(order), ctx)
@@ -192,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="order_bot", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    doc = sub.add_parser("doctor", help="check Fakturama is ready and every locator resolves")
+    doc = sub.add_parser("doctor", help="check Fakturama is ready and the locators the current screen can show resolve")
     doc.add_argument("--no-locators", action="store_true", help="skip the locator health check")
     doc.set_defaults(fn=cmd_doctor)
     for name, fn in (("extract", cmd_extract), ("run", cmd_run)):

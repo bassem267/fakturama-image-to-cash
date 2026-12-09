@@ -20,6 +20,8 @@ import re
 import time
 from dataclasses import dataclass
 
+from order_bot.codes import fold_ocr
+
 Box = tuple[int, int, int, int]
 DARK = 215          # gridlines are 105-192 grey; header fill is 240, cells 255
 MAX_LINE = 4        # a gridline is at most this thick; thicker dark runs are fills (selection)
@@ -178,6 +180,18 @@ def matches_shown(expected: str, shown: str) -> bool:
         visible = s.rstrip(".… ").strip()
         return len(visible) >= 3 and e.startswith(visible)
     return e == s
+
+
+def matches_shown_code(expected: str, shown: str) -> bool:
+    """`matches_shown` for a code such as a Cust.Ref.: also equal up to what OCR confuses in codes
+    (O/0, I/l/1, typographic dashes, stray spaces). Without this, one misread character in the
+    Documents list would hide a saved Order from the duplicate check."""
+    if matches_shown(expected, shown):
+        return True
+    cut = shown.rstrip()
+    truncated = cut.endswith(("...", "…"))
+    e, s = fold_ocr(expected), fold_ocr(cut.rstrip(".… "))
+    return (len(s) >= 3 and e.startswith(s)) if truncated else (bool(s) and e == s)
 
 
 # --- live -------------------------------------------------------------------------------------------

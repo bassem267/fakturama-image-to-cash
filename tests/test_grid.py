@@ -152,3 +152,15 @@ def test_page_clicks_the_scrollbar_part_instead_of_invoking_it(monkeypatch):
     assert grid.page(pane, grid.PAGE_UP) is True
     assert clicked == [part] and invoked == []
     assert grid.page(pane, grid.PAGE_DOWN) is False
+
+
+def test_a_cust_ref_matches_up_to_ocr_confusions():
+    from order_bot.fakturama.grid import matches_shown_code
+
+    assert matches_shown_code("WEB-2026-0714-A17", "WEB-2026-0714-A17")
+    assert matches_shown_code("WEB-2026-0714-A17", "WEB-2O26-0714-AI7")      # O for 0, I for 1
+    assert matches_shown_code("WEB-2026-0714-A17", "WEB—2026—0714— A17")     # typographic dashes, a stray space
+    assert matches_shown_code("WEB-2026-0714-A17", "WEB-2O26-0714-A...")     # truncated and misread
+    assert not matches_shown_code("WEB-2026-0714-A17", "WEB-2026-0715-A17")
+    assert not matches_shown_code("WEB-2026-0714-A17", "...")
+    assert not matches_shown_code("WEB-2026-0714-A17", "")

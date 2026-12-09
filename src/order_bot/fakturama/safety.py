@@ -1,6 +1,8 @@
-"""UI fail-safes: read-back after every write, pre-save totals check, foreground/dialog guard,
-and a backup of the Fakturama data folder. Pure parsing helpers are unit-tested; the UIA parts
-need the live app.
+"""UI fail-safes: comparing a read-back with what was written (`same_value`), comparing the totals
+Fakturama shows with the order's (`totals_mismatches`), the foreground/dialog guard, and a backup
+of the Fakturama data folder. The parsing and comparing helpers are pure and unit-tested; the guard
+needs the live app. The read-back itself happens in `LiveDriver` (`_type`, `_combo`) and in each
+step's verify.
 """
 from __future__ import annotations
 
@@ -10,8 +12,6 @@ from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-
-from order_bot.flow.engine import ManualReview
 
 CURRENCY_SYMBOLS = {"EUR": "€", "GBP": "£", "USD": "$"}
 DATE_FORMATS = ("%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%d.%m.%Y", "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%y")
@@ -83,36 +83,6 @@ def totals_mismatches(shown: dict[str, str], expected: dict[str, Decimal], curre
 
 # --- live UIA ------------------------------------------------------------------------------------
 
-def write_and_verify(node, text: str, field: str, kind: str = "text") -> str:
-    """Write through ValuePattern, read it back, and stop for review if the UI shows something else."""
-    from order_bot.fakturama import locator as L
-
-    actual = L.set_value(node, text)
-    if not same_value(kind, text, actual):
-        raise ManualReview(f"read-back mismatch in {field}",
-                           {"field": field, "expected": text, "actual": actual, "kind": kind})
-    return actual
-
-
-def check_totals(win, order) -> None:
-    """4.3 before Save: Fakturama's VAT and Total (and Total Net when shown) equal the source totals."""
-    from order_bot.fakturama import locator as L
-
-    shown = {}
-    for name in ("Total Net", "VAT", "Total"):
-        try:
-            shown[name] = L.get_value(L.by_name(win, "EditControl", name))
-        except L.NotFound:
-            pass
-    expected = {"VAT": order.vat_total, "Total": order.gross_total}
-    if "Total Net" in shown:
-        expected["Total Net"] = order.net_total
-    problems = totals_mismatches(shown, expected, order.currency)
-    if problems:
-        raise ManualReview("totals in Fakturama don't match the order", {"problems": problems, "shown": shown,
-                                                                          "expected": {k: str(v) for k, v in expected.items()}})
-
-
 def make_guard(expected_dialogs: Callable[[str], tuple[str, ...]] = lambda step: ()):
     """Before each step: Fakturama must be the foreground window and show no unexpected dialog."""
     from order_bot.fakturama import locator as L
@@ -144,6 +114,8 @@ def backup_data_folder(data_dir: Path, out_dir: Path) -> Path:
     """Copy Fakturama's data folder into the run folder before anything is written."""
     if not data_dir.is_dir():
         raise FileNotFoundError(f"Fakturama data folder not found: {data_dir}")
+    if data_dir.resolve() in (out_dir.resolve(), *out_dir.resolve().parents):
+        raise ValueError(f"{data_dir.resolve()} contains the run folder, so it can't be Fakturama's data folder")
     target = out_dir / "backup" / data_dir.name
     shutil.copytree(data_dir, target, ignore=shutil.ignore_patterns("*.lck", "*.lock"))
     return target

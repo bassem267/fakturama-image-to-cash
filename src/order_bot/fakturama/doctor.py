@@ -11,7 +11,8 @@ Checks, each OK / WARN / FAIL with a fix:
   date_format         the Date field's display format is one the bot can read back
   locator:<name>      every entry of the locator map that the current screen can show resolves
 
-`run` calls the same preflight first and stops with the failures before touching anything.
+`run` calls the same checks first, without the locator pass, and stops with the failures before
+touching anything.
 The pure parts (version compare, currency and date detection, report) are unit-tested.
 """
 from __future__ import annotations

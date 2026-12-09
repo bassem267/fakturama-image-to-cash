@@ -149,3 +149,11 @@ def test_rect_click_scrolls_a_control_below_the_form_into_view(monkeypatch):
     locator.rect_click(button)
     assert clicks[:-1] == [(2764, 900)] * 3 and button.box[3] <= 921
     assert clicks[-1] == (1720, (button.box[1] + button.box[3]) // 2)
+
+
+def test_braces_are_escaped_once_for_sendkeys():
+    from order_bot.fakturama.locator import escape_keys
+
+    assert escape_keys("Northstar Office GmbH") == "Northstar Office GmbH"
+    assert escape_keys("a{b}c") == "a{{}b{}}c"
+    assert escape_keys("{}") == "{{}{}}"

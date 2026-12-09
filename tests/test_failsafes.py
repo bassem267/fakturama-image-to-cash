@@ -105,3 +105,57 @@ def test_totals_check():
         "Total: Fakturama shows €678.32, the order says 678.30"]
     assert any("currency" in p for p in totals_mismatches({"VAT": "£108.30", "Total": "£678.30"}, want, "EUR"))
     assert totals_mismatches({"VAT": "€108.30"}, want, "EUR") == ["Total: field not found"]
+
+
+def test_dry_run_stops_when_a_check_finds_something_for_a_person(tmp_path):
+    def two_orders(ctx):
+        raise ManualReview("2 Orders have Cust.Ref. WEB-1", {"numbers": ["PO000001", "PO000002"]})
+
+    result = Runner(tmp_path, dry_run=True).run([Step("ensure_order_open", lambda c: None, check=two_orders)])
+    assert result.outcome is Outcome.MANUAL_REVIEW and result.stopped_at == "ensure_order_open"
+    assert review(tmp_path)["reason"] == "2 Orders have Cust.Ref. WEB-1"
+
+
+def test_backup_refuses_a_folder_that_contains_the_run_folder(tmp_path):
+    from order_bot.fakturama.safety import backup_data_folder
+
+    run_dir = tmp_path / "runs" / "r1"
+    run_dir.mkdir(parents=True)
+    with pytest.raises(ValueError, match="contains the run folder"):
+        backup_data_folder(tmp_path, run_dir)
+    with pytest.raises(FileNotFoundError):
+        backup_data_folder(tmp_path / "missing", run_dir)
+    data = tmp_path / "fakturama-data"
+    (data / "Database").mkdir(parents=True)
+    (data / "Database" / "Database.script").write_text("x", encoding="utf-8")
+    (data / "Database" / "Database.lck").write_text("x", encoding="utf-8")
+    copy = backup_data_folder(data, run_dir)
+    assert (copy / "Database" / "Database.script").exists() and not (copy / "Database" / "Database.lck").exists()
+
+
+def _cli_run(monkeypatch, tmp_path, *argv):
+    import order_bot.audit as audit
+    from order_bot import cli
+
+    monkeypatch.setattr(audit, "RUNS_DIR", tmp_path / "runs")
+    code = cli.main(["run", *argv])
+    (run_dir,) = [p for p in (tmp_path / "runs").iterdir() if p.is_dir()]
+    return code, json.loads((run_dir / "manual_review.json").read_text(encoding="utf-8"))
+
+
+def test_backup_without_a_data_folder_stops_before_anything_else(monkeypatch, tmp_path):
+    monkeypatch.delenv("FAKTURAMA_DATA", raising=False)
+    code, stop = _cli_run(monkeypatch, tmp_path, "--order-json", str(tmp_path / "unused.json"), "--backup")
+    assert code == 4 and stop["step"] == "backup" and "--data-dir" in stop["reason"]
+
+
+def test_an_order_that_cannot_be_read_is_a_stop_not_a_traceback(monkeypatch, tmp_path):
+    code, stop = _cli_run(monkeypatch, tmp_path, "--order-json", str(tmp_path / "missing.json"), "--simulate")
+    assert code == 2 and "could not be read" in stop["reason"]
+
+
+def test_a_malformed_order_json_is_a_stop_not_a_traceback(monkeypatch, tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"external_ref": "WEB-1"}', encoding="utf-8")
+    code, stop = _cli_run(monkeypatch, tmp_path, "--order-json", str(bad), "--simulate")
+    assert code == 2 and "could not be read" in stop["reason"]

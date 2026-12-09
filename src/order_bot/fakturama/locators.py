@@ -17,6 +17,7 @@ says which entries no longer resolve. Strategies are the locator tiers of design
   main          the main window, always
   order_editor  a document editor (New Order / Order / Invoice) is the active tab
   select_dialog the "Select ..." contact or product dialog is open
+  prompt        a dialog Fakturama raises by itself (Save Parts, Information); never there at rest
   view          a Data list view (Documents, terms of payment, VATs, Products) is open
   contact_editor / payment_editor / vat_editor / product_editor   that master-data editor is open
 doctor checks main, order_editor and select_dialog; the editor and view entries were checked in the
@@ -32,7 +33,7 @@ from typing import Literal
 from order_bot.fakturama import locator as L
 
 Strategy = Literal["name", "label", "image_after_label", "grid", "window", "after", "toolbar", "nth_after_label"]
-Screen = Literal["main", "order_editor", "invoice_editor", "select_dialog", "view",
+Screen = Literal["main", "order_editor", "invoice_editor", "select_dialog", "prompt", "view",
                  "contact_editor", "payment_editor", "vat_editor", "product_editor"]
 
 
@@ -93,9 +94,9 @@ LOCATORS: dict[str, Loc] = {
                           note="NatTable: the largest pane with no input controls; OCR only (grid.py)"),
     "dialog.ok": Loc("name", "ButtonControl", "OK", screen="select_dialog"),
     "dialog.cancel": Loc("name", "ButtonControl", "Cancel", screen="select_dialog"),
-    "dialog.save_parts": Loc("name", "WindowControl", "Save Parts",
+    "dialog.save_parts": Loc("name", "WindowControl", "Save Parts", screen="prompt",
                              note="shown when a changed editor is closed; one checkbox row per editor (D-026)"),
-    "dialog.information": Loc("name", "WindowControl", "Information",
+    "dialog.information": Loc("name", "WindowControl", "Information", screen="prompt",
                               note="'<customer> has already ordered n times': closed with its OK (D-023)"),
     # editor folder (the tab folder of the active editor)
     "folder.maximize": Loc("name", "ButtonControl", "Maximize", screen="order_editor",

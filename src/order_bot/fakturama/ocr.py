@@ -7,9 +7,8 @@ The consensus extractor runs both and compares them field by field.
 
 Two uses:
 - reading a whole order image (`ocr_image`), for the offline extractor in `extract/ocr_extract.py`;
-- reading an opaque NatTable grid in Fakturama (`ocr_region` / `WindowsOcr.read`): capture the
-  screen, crop to the grid's UIA rectangle, OCR only that, and shift the boxes back to screen
-  coordinates (tier 4 of the locator).
+- reading single cells of an opaque NatTable grid in Fakturama: `fakturama/grid.py` captures the
+  grid's UIA rectangle, cuts it into cells and calls `ocr_image` on each (tier 4 of the locator).
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ import asyncio
 import io
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 from PIL import Image
 
@@ -51,10 +49,6 @@ class Line:
     def box(self) -> Box:
         return (min(w.box[0] for w in self.words), min(w.box[1] for w in self.words),
                 max(w.box[2] for w in self.words), max(w.box[3] for w in self.words))
-
-
-class OcrEngine(Protocol):
-    def read(self, screen_rect: Box) -> list[Word]: ...
 
 
 # --- Windows OCR -------------------------------------------------------------------------------
@@ -145,33 +139,6 @@ def engine_available(engine: str) -> bool:
     except Exception:
         return False
     return False
-
-
-def ocr_region(image: Image.Image, rect: Box, engine: str = "windows") -> list[Line]:
-    """OCR only `rect` of `image` (e.g. a NatTable pane's UIA rectangle); boxes come back in
-    `image` coordinates, so a screen capture gives screen coordinates."""
-    left, top = rect[0], rect[1]
-    lines = ocr_image(image.crop(rect), engine)
-    return [Line(tuple(Word(w.text, (w.box[0] + left, w.box[1] + top, w.box[2] + left, w.box[3] + top))
-                       for w in ln.words), ln.conf) for ln in lines]
-
-
-class WindowsOcr:
-    """Reads a screen rectangle (a UIA-reported grid rect) with Windows OCR."""
-
-    def read(self, screen_rect: Box) -> list[Word]:
-        from PIL import ImageGrab
-
-        shot = ImageGrab.grab(all_screens=True)
-        # ImageGrab with all_screens puts the virtual-desktop origin at (0, 0); offset if it is negative
-        import ctypes
-
-        ox = ctypes.windll.user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
-        oy = ctypes.windll.user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
-        local = (screen_rect[0] - ox, screen_rect[1] - oy, screen_rect[2] - ox, screen_rect[3] - oy)
-        lines = ocr_region(shot, local)
-        return [Word(w.text, (w.box[0] + ox, w.box[1] + oy, w.box[2] + ox, w.box[3] + oy))
-                for ln in lines for w in ln.words]
 
 
 def group_rows(words: list[Word], tolerance: int = 8) -> list[list[Word]]:

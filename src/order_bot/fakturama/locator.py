@@ -3,13 +3,14 @@
 Tier 1  by_name               Name + control type, e.g. Button "Save the current contents"
 Tier 2  by_label              the Text label, then the next control of the expected type (No., Date, Search:)
 Tier 3  nth_image_after_label picker icons are unnamed Static images; click the centre of their runtime rect
-Tier 4  grid_rect             NatTable panes have no UIA children: hand their rect to OCR (see ocr.py)
+Tier 4  (grid.py)             NatTable panes have no UIA children: their rectangle is captured and read by OCR
 
 The tree-walking functions only use ControlTypeName, Name, GetChildren() and GetParentControl(),
 so tests can run them on a fake tree without Windows.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from typing import Any, Protocol, TypeVar
@@ -219,12 +220,6 @@ def rect_click(node: Node) -> None:
     _auto().Click((left + right) // 2, (top + bottom) // 2, waitTime=0.2)
 
 
-def grid_rect(root: Node, near_label: str) -> tuple[int, int, int, int]:
-    """Tier 4: the rectangle of the opaque NatTable pane next to a label, for OCR to read."""
-    pane = by_label(root, near_label, "PaneControl")
-    return rect(pane)
-
-
 def _dpi_scale(node: Node) -> float:
     import ctypes
 
@@ -252,6 +247,11 @@ def tab_click(item: Node) -> None:
     _auto().Click((left + right) // 2, (top + bottom) // 2, waitTime=0.3)
 
 
+def escape_keys(text: str) -> str:
+    """Literal text for SendKeys, where braces start a key name: "{" is sent as "{{}", "}" as "{}}"."""
+    return re.sub(r"[{}]", lambda m: "{" + m.group() + "}", text)
+
+
 def type_text(node: Node, text: str) -> str:
     """Focus the control, replace its content by typing (SWT only registers keyboard edits: a
     ValuePattern write changes the text but not the editor's model), return what it shows."""
@@ -263,7 +263,7 @@ def type_text(node: Node, text: str) -> str:
             raise NotFound(f"could not focus {node.ControlTypeName} {node.Name!r}; not typing")
     auto.SendKeys("{Ctrl}a{Delete}", waitTime=0.05)
     if text:
-        auto.SendKeys(text.replace("{", "{{}").replace("}", "{}}"), interval=0.005, waitTime=0.1)
+        auto.SendKeys(escape_keys(text), interval=0.005, waitTime=0.1)
     return get_value(node)
 
 

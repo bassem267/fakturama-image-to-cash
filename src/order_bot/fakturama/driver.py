@@ -13,8 +13,8 @@ from decimal import Decimal
 
 from order_bot.codes import clean_code, fold_ocr
 from order_bot.fakturama import locator as L
-from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, matches_shown, read_all, read_stable,
-                                      scroll_to)
+from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, matches_shown, matches_shown_code,
+                                      read_all, read_stable, scroll_to)
 from order_bot.fakturama.locators import DOC_KIND_LABELS, LOCATORS, TITLES, resolve
 from order_bot.fakturama.safety import parse_display_date, same_value
 from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, VatRow
@@ -158,7 +158,7 @@ class LiveDriver:
                 c = r.cells
                 if not c["Document"]:
                     continue
-                if not matches_shown(cust_ref, c["Cust.Ref."]):
+                if not matches_shown_code(cust_ref, c["Cust.Ref."]):
                     continue  # the search also matches other columns
                 number = next((n for n in self._numbers if fold_ocr(n) == fold_ocr(c["Document"])),
                               canonical_no(c["Document"], self._numbers))
