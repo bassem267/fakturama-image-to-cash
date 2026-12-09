@@ -1,8 +1,8 @@
 """Levels 2 and 3 of the test plan (docs/testing.md). Both are opt-in and need Fakturama 2.2.1 open.
 
   pytest --live   locator smoke test: runs `doctor` read-only against the app on screen
-  pytest --e2e    end-to-end: backs up the data folder, runs the sample order, checks Data › Documents,
-                  restores the data folder (Fakturama must be closed for the restore; see docs/testing.md)
+  pytest --e2e    end to end: copies the data folder into the run folder, runs the sample order twice and
+                  checks that the second run writes nothing. Restore the data folder by hand (docs/testing.md)
 """
 import os
 import subprocess

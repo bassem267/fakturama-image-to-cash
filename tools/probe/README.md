@@ -30,4 +30,4 @@ python tools\probe\drive.py invoke "Select a product" ButtonControl Cancel
 ```
 Nothing is saved in Fakturama; close the New Order tab without saving afterwards.
 
-Note: AutomationIds in the dumps are window handles and change every run, so diffs between runs show them as changed.
+Note: the local folder path in the dumps is shortened to `<work>`. AutomationIds in the dumps are window handles and change every run, so diffs between runs show them as changed.

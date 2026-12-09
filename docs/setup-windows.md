@@ -2,9 +2,9 @@
 
 How Fakturama 2.2.1 and the bot were set up on the development PC (2026-12-08), so another machine can be set up the same way. Paths below use `<work>` for the folder that holds this repo.
 
-Folder layout used (only `fakturama-order-bot` is in git; `setup/` is git-ignored):
+Folder layout used (only this repo is in git; `setup/` is git-ignored):
 ```
-<work>\fakturama-order-bot\        this repo
+<work>\order-bot\                  this repo
 <work>\setup\                      installer zip (not in git)
 <work>\setup\fakturama\app\        Fakturama install
 <work>\setup\fakturama-data\       Fakturama data folder (its database, templates, logs)
@@ -51,7 +51,7 @@ A fresh data folder takes its currency from the Windows locale: on an English (U
 
 ## 4. The bot
 ```powershell
-cd <work>\fakturama-order-bot
+cd <work>\order-bot
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
