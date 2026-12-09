@@ -1,17 +1,17 @@
 # Fakturama order bot
 
-A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation. The result is a saved, verified Order and a linked, paid Invoice. Two free local OCR engines read the image, so no API key is needed. Fakturama isn't touched until the order's arithmetic adds up, and the bot stops for manual review instead of guessing. On the live app, the sample order completed all 13 steps on a clean database, and a second run wrote nothing. Watch it: [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (1 min 44 s).
+A Python bot that reads an order image and enters it into the Fakturama 2.2.1 desktop app (Windows) through Microsoft UI Automation. The result is a saved, verified Order and a linked, paid Invoice. Two free local OCR engines read the image, so no API key is needed. Fakturama isn't touched until the order's arithmetic adds up, and the bot stops for manual review instead of guessing. On the live app, the sample order completed all 13 steps on a clean database, and a second run wrote nothing. Watch it: [`docs/demo/demo.mp4`](docs/demo/demo.mp4) (5 min 45 s, real time).
 
 I built this with an AI coding assistant (Claude). I set the direction and made the main design calls; the [decision record](docs/DECISIONS.md) explains each one.
 
-**Reading order:** this page, the [design doc](docs/design.md), the [code walkthrough](docs/CODE_WALKTHROUGH.md), then the [decision record](docs/DECISIONS.md).
+**Reading order:** this page, the [design doc](docs/design.md) ([PDF, 4 pages](docs/design.pdf)), the [code walkthrough](docs/CODE_WALKTHROUGH.md), then the [decision record](docs/DECISIONS.md).
 
 ## Demo
-A clean live run of the sample order, from an empty EUR database to a paid Invoice (1080p), with the whole Fakturama window in view. It is shown faster than it ran: 2x around each click, and 7x in between, where the caption says "fast-forward". Nothing is cut out.
+A clean live run of the sample order, from an empty EUR database to a paid Invoice (1080p), with the whole Fakturama window in view. It plays in real time: nothing is sped up or cut. The quiet stretches are the bot waiting for a list to settle or reading a grid cell by cell.
 
 [![The bot entering a line in Fakturama](docs/demo/demo.gif)](docs/demo/demo.mp4)
 
-The video comes from that run's own recording (`tools/record_demo.py`: the screen plus a cursor track). `tools/make_demo_video.py` adds the cursor, the red ring on each click, the captions and the cards; nothing is edited by hand.
+The video comes from that run's own recording (`tools/record_demo.py`: the screen plus a cursor track). `tools/make_demo_video.py` draws the cursor where the recording has it, a red ring on each click, the captions and the cards; nothing is edited by hand.
 
 ## Quick start
 Windows 10/11, Python 3.13, in PowerShell. This runs the whole flow on an in-memory Fakturama, so the app isn't needed:

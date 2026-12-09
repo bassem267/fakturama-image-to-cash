@@ -2,9 +2,9 @@
 then the live run with the whole Fakturama window in view the entire time, a drawn cursor with a
 red ring on every click, a caption per stage of the brief (1 to 5), and an end card with the result.
 
-The run is shown faster than it happened: 2x around clicks, and the stretches without a click
-(waits, typing, OCR) faster still, marked "fast-forward" with their speed. Frames are dropped to
-speed up, never blended, and no stage is cut out.
+The run is shown in real time: one output frame per recorded frame, nothing sped up or cut. The
+cursor is drawn exactly where the recording has it at that moment, so it jumps the way the bot
+moves it.
 
     python tools/make_demo_video.py TAKE_DIR RUN_DIR samples/00-sample-order-image.png MASTER.mp4
     python tools/make_demo_video.py --fit MASTER.mp4 docs/demo/demo.mp4            (at most 24 MB)
@@ -15,12 +15,11 @@ TAKE_DIR holds raw.mkv and track.json; RUN_DIR is that run's folder (run.jsonl, 
 Times line up through the wall clock: track.json dates the first video frame, and run.jsonl dates
 every step. The first command prints where each step starts in the video, which is how START and
 AT are picked. --gif takes an optional crop of the 1920x1080 master, so the preview stays readable
-at 720 px. Needs ffmpeg (imageio-ffmpeg), numpy, Pillow.
+at 720 px. Needs ffmpeg (imageio-ffmpeg) and Pillow.
 """
 from __future__ import annotations
 
 import json
-import math
 import re
 import shutil
 import subprocess
@@ -29,16 +28,12 @@ from datetime import datetime
 from pathlib import Path
 
 import imageio_ffmpeg
-import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT_W, OUT_H, FPS = 1920, 1080, 30
 BG = (0x12, 0x35, 0x24)  # solid Phthalo Green
 RED = (211, 47, 47)      # the callout red of docs/evidence/annotated/
 PAD_TOP, CAPTION_H = 24, 84   # the window sits above an 84 px caption band
-ACTION_SPEED = 2             # playback speed around clicks
-CLICK_BEFORE, CLICK_AFTER, JOIN_GAP = 0.5, 0.9, 1.0   # seconds of source kept at ACTION_SPEED per click
-RUN_SECONDS = 92             # target length of the run part; sets the fast-forward speed
 RIPPLE = 0.9                 # seconds of source a click ring lasts
 FONT_DIR = Path("C:/Windows/Fonts")
 
@@ -99,33 +94,10 @@ def caption_at(t: float, steps) -> str:
     return STAGES[0][1]
 
 
-def source_times(start: float, end: float, clicks) -> tuple[list[tuple[float, bool]], int]:
-    """Which source moment each output frame shows, and whether it is fast-forwarded.
+def source_times(start: float, end: float) -> list[float]:
+    """The source moment each output frame shows: every 1/FPS from start to end, in real time."""
+    return [start + i / FPS for i in range(int((end - start) * FPS) + 1)]
 
-    A window around every click plays at ACTION_SPEED; windows less than JOIN_GAP apart are joined
-    so the marker doesn't flicker. Everything else plays at one whole-number speed, the smallest
-    that brings the run to RUN_SECONDS or less."""
-    n = int((end - start) * FPS) + 1
-    action = np.zeros(n, dtype=bool)
-    last_b = None
-    for t, _, _ in clicks:
-        a, b = int((t - CLICK_BEFORE - start) * FPS), int((t + CLICK_AFTER - start) * FPS)
-        if last_b is not None and a - last_b < JOIN_GAP * FPS:
-            a = last_b
-        action[max(a, 0):max(b, 0)] = True
-        last_b = max(b, 0)
-    n_action, n_idle = int(action.sum()), int((~action).sum())
-    budget = RUN_SECONDS * FPS - n_action / ACTION_SPEED
-    idle_speed = min(20, max(4, math.ceil(n_idle / max(1.0, budget))))
-    times, i = [], 0.0
-    while i < n:
-        fast = not action[int(i)]
-        times.append((start + i / FPS, fast))
-        i += idle_speed if fast else ACTION_SPEED
-    return times, idle_speed
-
-
-# --- drawing ----------------------------------------------------------------------------------
 
 def rounded_mask(w: int, h: int, r: int) -> Image.Image:
     m = Image.new("L", (w, h), 0)
@@ -169,21 +141,6 @@ def draw_cursor(img: Image.Image, x: float, y: float, ripple: float | None) -> N
     d.polygon([(px + 3, py + 4) for px, py in pts], fill=(0, 0, 0, 100))
     d.polygon(pts, fill=(255, 255, 255, 255))
     d.line(pts + [pts[0]], fill=(20, 20, 20, 255), width=3)
-
-
-class Spring:
-    """Critically damped: eases toward a moving target without overshoot."""
-
-    def __init__(self, value: float, stiffness: float):
-        self.x, self.v, self.k = value, 0.0, stiffness
-
-    def step(self, target: float, dt: float) -> float:
-        c = 2 * math.sqrt(self.k)
-        for _ in range(4):
-            h = dt / 4
-            self.v += (self.k * (target - self.x) - c * self.v) * h
-            self.x += self.v * h
-        return self.x
 
 
 def card(lines: list[tuple[str, int, bool, tuple]]) -> Image.Image:
@@ -261,7 +218,7 @@ def render(take: Path, run: Path, image: Path, out: Path) -> None:
 
     start = steps[0][1] - 1.0
     end = steps[-1][2] + 2.5
-    times, idle_speed = source_times(start, end, clicks)
+    times = source_times(start, end)
 
     dec = subprocess.Popen([ffmpeg(), "-loglevel", "error", "-i", str(take / "raw.mkv"),
                             "-vf", f"scale={cw}:{ch}:flags=lanczos", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -293,8 +250,8 @@ def render(take: Path, run: Path, image: Path, out: Path) -> None:
     title = card([("Fakturama image-to-cash bot", 76, True, (255, 255, 255)),
                   ("One order image in, a verified Order and a paid Invoice out", 38, False, (214, 230, 220)),
                   ("Bassem Ismail", 32, False, (170, 200, 182)),
-                  (f"A live run on Fakturama 2.2.1, shown at {ACTION_SPEED}x; "
-                   f"the stretches between clicks are fast-forwarded", 26, False, (170, 200, 182))])
+                  ("A live run on Fakturama 2.2.1, in real time. Nothing is sped up or cut.",
+                   26, False, (170, 200, 182))])
     emit(title, int(3.5 * FPS))
     order_img = Image.open(image).convert("RGB")
     order_img.thumbnail((1700, OUT_H - CAPTION_H - 2 * PAD_TOP))
@@ -304,12 +261,10 @@ def render(take: Path, run: Path, image: Path, out: Path) -> None:
     emit(order_card, int(4.5 * FPS))
 
     # the run
-    cur_x, cur_y = Spring(samples[0][1], 160), Spring(samples[0][2], 160)
     si, frame_t, frame = 0, -1 / src_fps, None
-    fast_pill = pill(f"fast-forward {idle_speed}x", 24, fill=RED + (235,), ink=(255, 255, 255))
     marks, seen = [], set()
     last = None
-    for t, fast in times:
+    for t in times:
         while frame_t + 1 / src_fps <= t or frame is None:
             buf = dec.stdout.read(frame_bytes)
             if len(buf) < frame_bytes:
@@ -325,14 +280,10 @@ def render(take: Path, run: Path, image: Path, out: Path) -> None:
         while si + 1 < len(samples) and samples[si + 1][0] <= t:
             si += 1
         _, mx, my, _ = samples[si]
-        px = x0 + cur_x.step(mx, 1 / FPS) * k
-        py = y0 + cur_y.step(my, 1 / FPS) * k
+        px, py = x0 + mx * k, y0 + my * k   # where the recording has the cursor at this moment
         ripple = next(((t - ct) / RIPPLE for ct, _, _ in reversed(clicks) if 0 <= t - ct < RIPPLE), None)
         draw_cursor(im, px, py, ripple)
         caption_band(im, caption_at(t, steps), captions)
-        if fast:
-            im.paste(fast_pill, (x0 + cw - fast_pill.width,  # in the caption band, clear of the window
-                                 OUT_H - CAPTION_H + (CAPTION_H - fast_pill.height) // 2), fast_pill)
         emit(im)
         last = im
 
@@ -347,8 +298,7 @@ def render(take: Path, run: Path, image: Path, out: Path) -> None:
     enc.stdin.close()
     enc.wait()
     dec.kill()
-    print(f"{out}: {out.stat().st_size / 2**20:.1f} MB, {emitted / FPS:.0f} s, window at {k:.3f} of the capture, "
-          f"fast-forward {idle_speed}x")
+    print(f"{out}: {out.stat().st_size / 2**20:.1f} MB, {emitted / FPS:.0f} s, window at {k:.3f} of the capture, real time")
     for name, at in marks:
         print(f"  {at:6.1f} s  {name}")
 
