@@ -68,6 +68,16 @@ The sample run, annotated (the numbers are the brief's steps):
 - **New product** is opened from the main toolbar, because the left panel's entry fails depending on which view is active (D-018).
 - **A payment method created while the Debtor is open** isn't in its Payment list, so the unsaved Debtor is closed without saving and opened again (D-026).
 
+## How it was built
+The brief's timebox is 90 minutes for the design doc and 5 hours for the implementation. I worked in two sittings, and the commit dates are the real ones.
+
+| Sitting | What | Where in the history |
+|---|---|---|
+| 8 Dec, about 15:00 to 21:20: the timebox | The design doc, then the bot up to the full flow running live on the sample order (the 18:41 commit), the evidence of that run, the brief's click path, and the 15-line test order | The first 10 commits, up to the tag `timebox` |
+| 9 Dec: after the timebox | The 15-line order proven live, the demo video, the decision record and code walkthrough, and a review of my own work: fixes, a re-edited video, and every claim in the docs checked against the code | The commits after the tag |
+
+To see the state at the end of the timebox, run `git checkout timebox`. Its README has the "What's left" list as it stood then.
+
 ## Limitations
 - The unpaid and existing-Debtor-with-a-different-address variants are unit-tested but haven't been run live.
 - OCR is tuned on one layout (labelled fields, ruled items table). Other layouts need Claude or new anchors.
