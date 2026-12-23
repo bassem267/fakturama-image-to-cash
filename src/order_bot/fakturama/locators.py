@@ -16,14 +16,18 @@ says which entries no longer resolve. Strategies are the locator tiers of design
 `screen` says where the target exists, so doctor only checks what the current screen can show:
   main          the main window, always
   order_editor  a document editor (New Order / Order / Invoice) is the active tab
+  order_only    the active document is an Order: only an Order offers a follow-up Invoice
+  invoice_editor  the active document is an Invoice: its Order Date and its payment row
+  invoice_paid  the Invoice's payment date and Value, shown only while paid is ticked
   select_dialog the "Select ..." contact or product dialog is open
   prompt        a dialog Fakturama raises by itself (Save Parts, Information); never there at rest
   editor_folder a button of one tab folder (Maximize, Restore): every folder has its own, so the driver
                 looks inside the active editor's folder, and Restore exists only while it is maximised
   view          a Data list view (Documents, terms of payment, VATs, Products) is open
   contact_editor / payment_editor / vat_editor / product_editor   that master-data editor is open
-doctor checks main, order_editor and select_dialog; the editor and view entries were checked in the
-live runs of 2026-12-08 (an editor opened only to check locators would leave a dirty tab).
+doctor checks main and select_dialog, and for the document in front order_editor plus order_only or
+invoice_editor (`doctor.screens_shown`); the master-data editor and view entries were checked in the
+live runs (an editor opened only to check locators would leave a dirty tab).
 
 Values come from the UIA probe of Fakturama 2.2.1 (docs/probe/dump_*.txt).
 """
@@ -35,8 +39,8 @@ from typing import Literal
 from order_bot.fakturama import locator as L
 
 Strategy = Literal["name", "label", "image_after_label", "grid", "window", "after", "toolbar", "nth_after_label"]
-Screen = Literal["main", "order_editor", "editor_folder", "invoice_editor", "select_dialog", "prompt", "view",
-                 "contact_editor", "payment_editor", "vat_editor", "product_editor"]
+Screen = Literal["main", "order_editor", "order_only", "editor_folder", "invoice_editor", "invoice_paid",
+                 "select_dialog", "prompt", "view", "contact_editor", "payment_editor", "vat_editor", "product_editor"]
 
 
 @dataclass(frozen=True)
@@ -75,18 +79,22 @@ LOCATORS: dict[str, Loc] = {
     "editor.invoice_addr_tab": Loc("name", "TabItemControl", "Invoice addr.", screen="order_editor"),
     "editor.delivery_addr_tab": Loc("name", "TabItemControl", "Delivery addr.", screen="order_editor"),
     "editor.items_grid": Loc("grid", "PaneControl", "Items", screen="order_editor", note="NatTable: OCR only"),
-    "editor.follow_up_invoice": Loc("name", "ButtonControl", "Invoice", screen="order_editor",
-                                    note="follow-up document, next to the VAT combo"),
+    "editor.follow_up_invoice": Loc("name", "ButtonControl", "Invoice", screen="order_only",
+                                    note="follow-up document, next to the VAT combo; an Invoice has none"),
+    "editor.vat_mode": Loc("name", "ComboBoxControl", "VAT", screen="order_editor",
+                           note="'With VAT': kept as proposed (1.7), confirmed on the Invoice (5.1)"),
     # document editor: totals
     "editor.vat_total": Loc("name", "EditControl", "VAT", screen="order_editor"),
     "editor.total": Loc("name", "EditControl", "Total", screen="order_editor"),
-    # invoice editor: payment (5.2-5.3)
+    # invoice editor: the Order's date as copied (5.1), then payment (5.2-5.3)
+    "invoice.order_date": Loc("label", "EditControl", "Order Date", screen="invoice_editor",
+                              note="only on an Invoice; its 'Date' is the Invoice Date"),
     "invoice.paid": Loc("name", "CheckBoxControl", "paid", screen="invoice_editor"),
     "invoice.payment_method": Loc("after", "ComboBoxControl", "paid", screen="invoice_editor",
                                   note="unnamed combo right of the paid box"),
-    "invoice.paid_on": Loc("label", "EditControl", "at", screen="invoice_editor",
+    "invoice.paid_on": Loc("label", "EditControl", "at", screen="invoice_paid",
                            note="shown once paid is ticked; a CDateTime field (locator.type_date)"),
-    "invoice.value": Loc("name", "EditControl", "Value", screen="invoice_editor", note="shown once paid is ticked"),
+    "invoice.value": Loc("name", "EditControl", "Value", screen="invoice_paid", note="shown once paid is ticked"),
     # selector dialogs (Select the address / Select a product)
     "dialog.select_address": Loc("window", "WindowControl", "Select the address", screen="select_dialog"),
     "dialog.select_product": Loc("window", "WindowControl", "Select a product", screen="select_dialog"),

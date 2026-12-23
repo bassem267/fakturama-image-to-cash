@@ -157,3 +157,31 @@ def test_braces_are_escaped_once_for_sendkeys():
     assert escape_keys("Northstar Office GmbH") == "Northstar Office GmbH"
     assert escape_keys("a{b}c") == "a{{}b{}}c"
     assert escape_keys("{}") == "{{}{}}"
+
+
+def invoice_payment_row(*more) -> Fake:
+    return Fake("WindowControl", "Fakturama - data",
+                Fake("PaneControl", "", Fake("PaneControl", "",
+                     Fake("CheckBoxControl", "paid"), Fake("ComboBoxControl", "", value="Bank Transfer"))),
+                *more)
+
+
+def test_next_after_ignores_a_same_named_control_with_no_such_neighbour():
+    """Live, 2026-12-23: once an Invoice exists, the Data › Documents tree has an item 'paid' too."""
+    from order_bot.fakturama.locator import next_after
+
+    tree = Fake("TreeControl", "", Fake("TreeItemControl", "Invoices",
+                                        Fake("TreeItemControl", "unpaid"), Fake("TreeItemControl", "paid")))
+    assert next_after(invoice_payment_row(), "paid", "ComboBoxControl").value == "Bank Transfer"
+    assert next_after(invoice_payment_row(tree), "paid", "ComboBoxControl").value == "Bank Transfer"
+
+
+def test_next_after_refuses_two_candidates_and_none():
+    from order_bot.fakturama.locator import next_after
+
+    twice = invoice_payment_row(Fake("PaneControl", "", Fake("PaneControl", "",
+                                Fake("CheckBoxControl", "paid"), Fake("ComboBoxControl", "", value="Cash"))))
+    with pytest.raises(NotFound, match="2 matches"):
+        next_after(twice, "paid", "ComboBoxControl")
+    with pytest.raises(NotFound, match="0 matches"):
+        next_after(invoice_payment_row(), "shipped", "ComboBoxControl")

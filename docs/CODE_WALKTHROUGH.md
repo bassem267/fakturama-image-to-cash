@@ -17,12 +17,12 @@ This is how the code fits together, in the order one run goes through it. Functi
    - then `_arithmetic` (`consensus.py:149`), which tries the combinations of disputed values and keeps the one that makes the order add up.
    - Anything still unsettled that is critical (`gates.is_critical`, `gates.py:38`) raises `NeedsReview`.
 4. **Normalise and validate.** The agreed text becomes a typed `Order` (`models.py`, pydantic, `Decimal` money). `validate.validate` (`extract/validate.py:28`) checks every line net, the net/VAT/gross totals and the payment date rule. The payment method is limited to the brief's three by the model itself. Any issue stops the run with exit code 2, before Fakturama is touched.
-5. **Preflight.** `doctor.run_checks` (`fakturama/doctor.py:147`) runs before Fakturama is touched. If a check fails, the run exits with code 4.
+5. **Preflight.** `doctor.run_checks` (`fakturama/doctor.py:160`) runs before Fakturama is touched. If a check fails, the run exits with code 4.
    - Fakturama is running. A version other than 2.2.1 is a warning, not a stop (the version is read from its plugin folder, because the exe has no version resource).
    - It is brought to the front (`locator.bring_to_front`, D-028) and no stray dialog is open.
    - When a document editor is open, the currency is EUR and the date format is known. On a fresh start both are skipped, and a wrong currency is caught at the totals check, before the Order is saved.
-   - `python -m order_bot doctor` adds the locator pass: every entry in `locators.py` that the current screen can show must resolve.
-6. **Ensure-steps.** `ensure.build_steps` (`flow/ensure.py:388`) turns the order into a list of `Step`s:
+   - `python -m order_bot doctor` adds the locator pass: every entry in `locators.py` that the current screen can show must resolve. `screens_shown` (`fakturama/doctor.py:77`) decides that from the document in front: an Order or an Invoice.
+6. **Ensure-steps.** `ensure.build_steps` (`flow/ensure.py:450`) turns the order into a list of `Step`s:
    - order open, header;
    - Debtor;
    - per item, a product step and a line step;
@@ -61,14 +61,14 @@ This is how the code fits together, in the order one run goes through it. Functi
 - **Rejected:** a local vision model as a third vote. Reviewers can't be expected to have a 6 GB GPU model (D-011).
 
 ### `fakturama/locator.py` and `locators.py`: finding controls
-- `locators.py` maps semantic names (`editor.cust_ref`, `dialog.select_product`, `toolbar.new_product`) to a strategy. `resolve` (`locators.py:181`) applies the strategy under a root node.
+- `locators.py` maps semantic names (`editor.cust_ref`, `dialog.select_product`, `toolbar.new_product`) to a strategy. `resolve` (`locators.py:189`) applies the strategy under a root node.
 - **Strategies in `locator.py`:**
   - `by_name` (`:61`): Name and control type.
   - `by_label` (`:69`): the next control of a type after a `Text` label.
   - `nth_image_after_label` (`:91`): the picker icons.
   - `nth_after_label` (`:325`).
   - `rect_click` (`:230`): clicks the centre of the element's UIA rectangle, read just before the click.
-- **Typing:** `type_text` (`:272`) and `paste_text` (`:438`), because Fakturama ignores UIA Value writes. `type_date` (`:360`) handles the CDateTime fields part by part.
+- **Typing:** `type_text` (`:272`) and `paste_text` (`:442`), because Fakturama ignores UIA Value writes. `type_date` (`:360`) handles the CDateTime fields part by part.
 - **Design choice:** one map of every control the bot looks up, checked by `doctor`. A UI change is a one-line fix there.
 - **Rejected:** AutomationIds (they are window handles that change every run; the scrollbar's fixed part ids are the one exception) and stored coordinates.
 
@@ -90,14 +90,14 @@ This is how the code fits together, in the order one run goes through it. Functi
   - `start_contact` (`:402`), `contact_payment_methods` (`:433`), `discard_contact` (`:437`), `finish_contact` (`:464`).
 - **Master data:** `create_payment_method` (`:634`), `vat_code` (`:657`), `create_vat` (`:672`), `create_product` (`:689`), which uses the toolbar button (D-018).
 - **Lines:** `select_product` (`:783`), `lines` (`:746`), `set_line` (`:764`).
-- **Totals and payment:** `totals` (`:822`), `payment` (`:827`), `set_payment` (`:845`).
+- **Totals, the linked Invoice and payment:** `totals` (`:822`), `invoice_header` (`:827`), `payment` (`:840`), `set_payment` (`:858`).
 - `save` (`:287`) clicks Save once and waits for the editor tab to take the document's number as its title ("New Order" becomes "PO000001"), which only happens once it is saved.
 
 ### `flow/ensure.py`: the brief as ensure-steps
 - **Purpose:** each brief stage as `ok` (is it already done?) and `act` (do it).
 - **Debtor:** `ensure_debtor_selected` (`:131`) and `create_debtor` (`:156`).
 - **Product and line:** `ensure_product` (`:239`) and `ensure_line` (`:263`).
-- **Order and invoice:** `check_totals` (`:288`), `ensure_invoice` (`:318`), `ensure_payment` (`:353`), `final_check` (`:366`).
+- **Order and invoice:** `check_totals` (`:288`), `ensure_invoice` (`:318`), `invoice_copy_problems` (`:339`) for the brief's 5.1, `ensure_payment` (`:413`), `final_check` (`:428`).
 - **Design choice:** the steps run against an interface, so they are unit-tested on `flow/fake.py`, an in-memory Fakturama. That fake can also simulate a crash at any call.
 
 ### `fakturama/safety.py`, `doctor.py`, `audit.py`

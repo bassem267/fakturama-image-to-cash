@@ -54,8 +54,9 @@ Live on Fakturama 2.2.1, in EUR. Each folder has a screenshot per step that acte
 | 15-line order, grid has to scroll | 38 steps done, 1 already satisfied. Order PO000002 and Invoice INV000002, €5,634.65 | [`long-order/`](docs/evidence/long-order/README.md) |
 | The 15-line image again | 36 steps already satisfied, 3 read-only checks, nothing written | same folder, `rerun/` |
 | Sample order again on 23 Dec, after the review fixes | 13 of 13 steps on a clean database with `--backup`; the second run wrote nothing; `doctor` passes idle and with an Order open | [`2026-12-23-recheck/`](docs/evidence/2026-12-23-recheck/README.md) |
+| And once more that evening, with the Invoice's copied fields checked (the brief's 5.1) | 13 of 13 steps on a clean database. The Invoice's Cust.Ref., Order Date, price mode, VAT, addresses, lines and totals were read back and equal the source before its payment was set. The second run wrote nothing | same folder, `invoice-check/` |
 
-Unit tests: 191 pass; the 3 live tests are opt-in ([`docs/testing.md`](docs/testing.md)).
+Unit tests: 205 pass; the 3 live tests are opt-in ([`docs/testing.md`](docs/testing.md)).
 
 The sample run, annotated (the numbers are the brief's steps):
 
@@ -76,7 +77,7 @@ The brief's timebox is 90 minutes for the design doc and 5 hours for the impleme
 |---|---|---|
 | 8 Dec, about 15:00 to 21:20: the timebox | The design doc, then the bot up to the full flow running live on the sample order (the 18:41 commit), the evidence of that run, the brief's click path, and the 15-line test order | The first 10 commits, up to the tag `timebox` |
 | 9 Dec: after the timebox | The 15-line order proven live, the demo video, the decision record and code walkthrough, and a review of my own work: fixes, a re-edited video, and every claim in the docs checked against the code | The commits after the tag |
-| 23 Dec: before the interview | The review fixes run on the live app. That showed `doctor` raising three false alarms with an Order open, which is fixed, and the bot now brings Fakturama to the front itself | The last commits |
+| 23 Dec: before the interview | The review fixes run on the live app. That showed `doctor` raising three false alarms with an Order open, which is fixed, and the bot now brings Fakturama to the front itself. Then the brief's 5.1: the linked Invoice's copied fields are confirmed before its payment is set. Running that live found two more locator faults, both fixed: `doctor` with an Invoice in front, and the payment-method lookup once Data › Documents lists a "paid" group | The last commits |
 
 To see the state at the end of the timebox, run `git checkout timebox`. Its README has the "What's left" list as it stood then.
 
@@ -85,9 +86,9 @@ To see the state at the end of the timebox, run `git checkout timebox`. Its READ
 - OCR is tuned on one layout (labelled fields, ruled items table). Other layouts need Claude or new anchors.
 - The optional Claude vision reader is written but hasn't been run against the API.
 - Tested on one machine (Windows 11, 200 % scaling, English UI). Other scalings and languages need a `doctor` pass and probably new header names.
-- `doctor` checks the order editor, selector and main-window locators. The master-data editors' locators were checked in the live runs only, because opening an editor just to check would leave an unsaved tab.
+- `doctor` checks the main window, the selectors and the document in front (an Order or an Invoice). The master-data editors' locators were checked in the live runs only, because opening an editor just to check would leave an unsaved tab.
 - The Invoice is created from the Order's follow-up button, which is what links the two. The final check confirms both rows in Data › Documents; it doesn't read the link itself back from the live app.
-- The fields the follow-up Invoice copies from the Order (the brief's 5.1) aren't compared one by one. The final check confirms the Invoice's total and paid state.
+- The Invoice's copied fields (the brief's 5.1) are confirmed when the Invoice is created, or reopened to set its payment. On a re-run, a saved Invoice is judged by its row in Data › Documents (total and paid state) and isn't reopened.
 - A contact name with more than two parts stops for manual review after the Debtor is saved: Fakturama's address box shows first and last name as one string, so the split can't be confirmed.
 
 ## If I had 3 more hours

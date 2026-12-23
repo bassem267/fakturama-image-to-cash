@@ -415,24 +415,28 @@ def type_date(node: Node, day: int, month: int, year: int) -> str:
 
 
 def next_after(root: Node, name: str, control_type: str, within_levels: int = 2) -> Node:
-    """The first control of `control_type` after the one control named `name` (of any type), in
-    document order within its parent's parent: the combo right of the 'paid' checkbox."""
-    anchors = [n for n in walk(root) if (n.Name or "") == name and n.ControlTypeName != control_type]
-    if len(anchors) != 1:
-        raise NotFound(f"anchor {name!r}: {len(anchors)} matches")
-    scope = anchors[0]
-    for _ in range(within_levels):
-        parent = scope.GetParentControl()
-        if parent is None:
-            break
-        scope = parent
-    seen = False
-    for node in walk(scope):
-        if same_element(node, anchors[0]):
-            seen = True
-        elif seen and node.ControlTypeName == control_type:
-            return node
-    raise NotFound(f"no {control_type} after {name!r}")
+    """The first control of `control_type` after the control named `name` (of any type), in document
+    order within its parent's parent: the combo right of the 'paid' checkbox. A control with that name
+    and no such neighbour is not a candidate (Data › Documents has a tree item 'paid' once an Invoice
+    exists); two that have one is ambiguity."""
+    hits = []
+    for anchor in [n for n in walk(root) if (n.Name or "") == name and n.ControlTypeName != control_type]:
+        scope = anchor
+        for _ in range(within_levels):
+            parent = scope.GetParentControl()
+            if parent is None:
+                break
+            scope = parent
+        seen = False
+        for node in walk(scope):
+            if same_element(node, anchor):
+                seen = True
+            elif seen and node.ControlTypeName == control_type:
+                hits.append(node)
+                break
+    if len(hits) != 1:
+        raise NotFound(f"{control_type} after {name!r}: {len(hits)} matches")
+    return hits[0]
 
 
 def paste_text(node: Node, text: str) -> None:

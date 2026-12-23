@@ -74,6 +74,19 @@ def currency_check(shown_total: str | None, want: str = "EUR") -> Check:
     return Check("currency", "FAIL", EUR_FIX.format(found=f"{found} ({sym})" if found else sym))
 
 
+def screens_shown(document_kind: str | None, dialogs: list[str], editor_open: bool = True) -> set[str]:
+    """Which screens of the locator map the window can show now. The document in front decides: only
+    an Order has the follow-up Invoice button, only an Invoice has an Order Date and a payment row."""
+    screens = {"main"}
+    if editor_open:
+        screens.add("order_editor")
+        if document_kind in ("Order", "Invoice"):
+            screens.add("order_only" if document_kind == "Order" else "invoice_editor")
+    if any("Select" in d for d in dialogs):
+        screens.add("select_dialog")
+    return screens
+
+
 def failed(checks: list[Check]) -> list[Check]:
     return [c for c in checks if c.status == "FAIL"]
 
@@ -150,7 +163,7 @@ def run_checks(locators: bool = True) -> list[Check]:
     import uiautomation as auto
 
     from order_bot.fakturama import locator as L
-    from order_bot.fakturama.locators import LOCATORS, resolve
+    from order_bot.fakturama.locators import DOC_KIND_LABELS, LOCATORS, resolve
 
     checks: list[Check] = []
     try:
@@ -199,8 +212,8 @@ def run_checks(locators: bool = True) -> list[Check]:
                                                                   "safety.DATE_FORMATS"))
 
     if locators:
-        screens = {"main"} | ({"order_editor"} if shown_date is not None else set())
-        screens |= {"select_dialog"} if any("Select" in d for d in dialogs) else set()
+        kinds = [k for k in DOC_KIND_LABELS if L.find_all(win, "TextControl", k)]  # the label beside the price mode
+        screens = screens_shown(kinds[0] if len(kinds) == 1 else None, dialogs, editor_open=shown_date is not None)
         for key, loc in LOCATORS.items():
             if loc.screen not in screens:
                 checks.append(Check(f"locator:{key}", "SKIP", f"needs the {loc.screen} screen"))

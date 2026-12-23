@@ -17,7 +17,7 @@ from order_bot.fakturama.grid import (Row, click_row, fix_code, grid_pane, match
                                       read_all, read_stable, scroll_to)
 from order_bot.fakturama.locators import DOC_KIND_LABELS, LOCATORS, TITLES, resolve
 from order_bot.fakturama.safety import parse_display_date, same_value
-from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, VatRow
+from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, InvoiceHeader, LineRow, PaymentState, VatRow
 from order_bot.models import Address, Debtor, LineItem
 
 
@@ -823,7 +823,20 @@ class LiveDriver:
         win = self.win
         return {"VAT": L.get_value(resolve(win, "editor.vat_total")), "Total": L.get_value(resolve(win, "editor.total"))}
 
-    # --- payment -------------------------------------------------------------------------------
+    # --- the linked Invoice ---------------------------------------------------------------------
+    def invoice_header(self) -> InvoiceHeader:
+        """5.1: the header fields the Invoice copies from the Order, read through UIA: Cust.Ref.,
+        Order Date (the Invoice's Date is its own), the price mode and the VAT combo."""
+        win = self.win
+        self._activate(self._invoice_title)
+        try:
+            ordered: date | None = parse_display_date(L.get_value(resolve(win, "invoice.order_date")))
+        except ValueError:
+            ordered = None
+        return InvoiceHeader(cust_ref=L.get_value(resolve(win, "editor.cust_ref")).strip(), order_date=ordered,
+                             price_mode=L.get_value(resolve(win, "editor.price_mode")).strip(),
+                             vat=L.get_value(resolve(win, "editor.vat_mode")).strip())
+
     def payment(self) -> PaymentState:
         """5.2-5.3 / 5.6: the Invoice's payment method, paid box, 'at' date and Value."""
         win = self.win

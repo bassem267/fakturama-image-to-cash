@@ -76,3 +76,18 @@ def test_buttons_of_a_tab_folder_are_not_looked_up_from_the_main_window():
     for key in ("folder.maximize", "folder.restore"):
         assert LOCATORS[key].screen == "editor_folder", key
     assert "editor.total_gross" not in LOCATORS  # shown only in Gross price mode, and nothing used it
+
+
+def test_doctor_checks_what_the_document_in_front_can_show():
+    """An Invoice has no follow-up Invoice button and an Order has no payment row: `doctor` with an
+    Invoice in front failed on the Order's button (live, 2026-12-23)."""
+    idle = doctor.screens_shown(None, [], editor_open=False)
+    order = doctor.screens_shown("Order", [])
+    invoice = doctor.screens_shown("Invoice", [])
+    assert idle == {"main"} and "select_dialog" in doctor.screens_shown(None, ["Select a product"], editor_open=False)
+    assert LOCATORS["editor.follow_up_invoice"].screen in order - invoice
+    for key in ("invoice.order_date", "invoice.paid", "invoice.payment_method"):
+        assert LOCATORS[key].screen in invoice - order, key
+    for key in ("invoice.paid_on", "invoice.value"):  # only while paid is ticked: never expected
+        assert LOCATORS[key].screen not in order | invoice, key
+    assert {"main", "order_editor"} <= order & invoice and doctor.screens_shown(None, []) == {"main", "order_editor"}

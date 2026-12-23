@@ -227,9 +227,9 @@ def sku_matches(ctx: Ctx, read: str | None, sku: str) -> bool:
     return True
 
 
-def _line_for(ctx: Ctx, sku: str):
+def _line_for(ctx: Ctx, sku: str, lines: list | None = None):
     # the Items grid is read by OCR: an exact SKU first, else one equal up to O/0 and I/1 if unambiguous
-    lines = _drv(ctx).lines()
+    lines = _drv(ctx).lines() if lines is None else lines
     exact = [ln for ln in lines if ln.sku.strip() == sku]
     if exact:
         return _one(exact, f"lines with SKU {sku}")
@@ -336,6 +336,65 @@ def _invoice_in_front(ctx: Ctx) -> None:
     _drv(ctx).open_document(inv.number)
 
 
+def invoice_copy_problems(ctx: Ctx) -> list[str]:
+    """5.1: what the linked Invoice must have copied from the Order: Cust.Ref., Order Date, price mode
+    and VAT, the Invoice and Delivery address, every item line, and the totals. Each is compared with
+    the source order, which the Order itself was checked against before it was saved. Returns what
+    differs; addresses are named, not quoted, so no personal data lands in the review file."""
+    order: Order = ctx["order"]
+    drv = _drv(ctx)
+    h = drv.invoice_header()
+    problems = []
+    if not same_value("text", order.external_ref, h.cust_ref):
+        problems.append(f"Cust.Ref. is {h.cust_ref!r}, the order says {order.external_ref!r}")
+    if h.order_date != order.order_date:
+        problems.append(f"Order Date is {h.order_date}, the order says {order.order_date}")
+    if h.price_mode != "Net":
+        problems.append(f"price mode is {h.price_mode!r}, not 'Net'")
+    if h.vat != "With VAT":
+        problems.append(f"VAT is {h.vat!r}, not 'With VAT'")
+    contact = drv.selected_contact()
+    if contact is None:
+        problems.append("no address on the Invoice")
+    else:
+        if _place(contact.billing) != _place(order.debtor.billing):
+            problems.append("the Invoice address differs from the order's billing address")
+        if _place(contact.delivery or contact.billing) != _place(order.debtor.delivery):
+            problems.append("the Delivery address differs from the order's delivery address")
+    lines = drv.lines()  # one read of the grid for all items
+    if len(lines) != len(order.items):
+        problems.append(f"{len(lines)} item line(s), the order has {len(order.items)}")
+    for item in order.items:
+        line = _line_for(ctx, item.sku, lines)
+        if line is None:
+            problems.append(f"no line for {item.sku}")
+            continue
+        shown = {"Qty.": line.quantity, "U.Price": line.unit_net, "Discount": line.discount_pct,
+                 "VAT": line.vat_pct, "Price": line.price}
+        want = {"Qty.": item.quantity, "U.Price": item.unit_net, "Discount": item.discount_pct,
+                "VAT": item.vat_pct, "Price": item.line_net}
+        problems += [f"line {item.sku}: {col} is {shown[col]}, the order says {want[col]}"
+                     for col in want if shown[col] is not None and shown[col] != want[col]]
+    totals = drv.totals()
+    problems += totals_mismatches(totals, {"VAT": order.vat_total, "Total": order.gross_total}, order.currency)
+    # what was read, for the step's line in the audit log (no address in it)
+    ctx["invoice_copy"] = {"cust_ref": h.cust_ref, "order_date": str(h.order_date), "price_mode": h.price_mode,
+                           "vat": h.vat, "addresses": "read" if contact else "none", "lines": len(lines), **totals}
+    return problems
+
+
+def confirm_invoice_copy(ctx: Ctx) -> None:
+    """5.1, once per run, with the Invoice editor in front and before its payment is touched: a
+    wrong copy stops the run with the Invoice unsaved."""
+    if ctx.get("invoice_copy_checked"):
+        return
+    problems = invoice_copy_problems(ctx)
+    if problems:
+        raise ManualReview("the linked Invoice doesn't show what the Order has (5.1); it is left unsaved",
+                           {"problems": problems})
+    ctx["invoice_copy_checked"] = True
+
+
 def _wanted_payment(order: Order):
     paid = order.payment.status == "PAID"
     return order.payment.method, paid, order.payment.paid_on if paid else None, order.gross_total if paid else None
@@ -346,13 +405,16 @@ def payment_ok(ctx: Ctx) -> bool:
     if not (ed and ed.kind == "Invoice"):
         inv = _one(_invoices(ctx), "Invoices with this Cust.Ref.")
         return bool(inv and inv.paid == (ctx["order"].payment.status == "PAID"))
+    confirm_invoice_copy(ctx)  # 5.1 comes first, also when the payment is already as wanted
     p = _drv(ctx).payment()
     return (p.method, p.paid, p.paid_on, p.value) == _wanted_payment(ctx["order"])
 
 
 def ensure_payment(ctx: Ctx) -> None:
-    """5.2-5.3: payment method; PAID → paid on the payment date with value = invoice total."""
+    """5.1: confirm what the Invoice copied from the Order. 5.2-5.3: payment method; PAID → paid on
+    the payment date with value = invoice total."""
     _invoice_in_front(ctx)
+    confirm_invoice_copy(ctx)
     _drv(ctx).set_payment(*_wanted_payment(ctx["order"]))
 
 
@@ -414,7 +476,9 @@ def build_steps(order: Order) -> list[Step]:
         Step("ensure_invoice_linked", ensure_invoice, check=invoice_exists, retries=0, brief_ref="4.6-4.7",
              target="follow-up Invoice", observe=lambda c: c.get("invoice_no")),
         Step("ensure_invoice_payment", ensure_payment, check=payment_ok, brief_ref="5.1-5.3",
-             target=f"{order.payment.method}, {order.payment.status}"),
+             timeout=60 + 10 * len(order.items),  # live: 5.1 reads the whole Items grid once
+             target=f"copied fields = source; {order.payment.method}, {order.payment.status}",
+             observe=lambda c: c.get("invoice_copy")),
         Step("ensure_invoice_saved", save_editor, check=invoice_saved, retries=0, brief_ref="5.4",
              target="Invoice saved once"),
         Step("final_check", final_check, writes=False, retries=0, brief_ref="5.5-5.6",

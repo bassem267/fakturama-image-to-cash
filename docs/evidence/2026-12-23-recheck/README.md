@@ -20,5 +20,19 @@ Each command was started with another window in front; the bot brought Fakturama
 `doctor` reported "Ready: every check passed" twice: on the idle app, and with the Order and Invoice open, where it also
 checks the currency, the date format and the editor's locators.
 
+## The same evening: the Invoice's copied fields (the brief's 5.1)
+
+The payment step now first confirms what the linked Invoice copied from the Order (D-029), so the sample was run
+again from a clean database with that code:
+
+| Folder | What |
+|---|---|
+| `invoice-check/clean-run/` | Run `20261223-191833-646c`: 13 of 13 steps in 5 min 37 s, with `--backup`. The line of `ensure_invoice_payment` in `run.jsonl` has what was read from the Invoice: Cust.Ref., Order Date 2026-07-14, Net, With VAT, 2 lines, VAT €108.30, Total €678.30 |
+| `invoice-check/rerun/` | Run `20261223-192411-738f`: the same image again. 3 read-only steps, 10 already satisfied, nothing written, 2 min |
+
+Read-only, against the saved Invoice of that run: the comparison reported nothing for the sample, and for an order
+changed in two places (its date, one quantity) it reported exactly those two. `doctor` reported "Ready" with the
+Invoice in front and with the Order in front; getting there took two fixes (D-030).
+
 Only the logs are kept here: `summary.md`, the masked `run.jsonl` and `preflight.txt`, with the local folder path
 shortened to `<work>`. The step screenshots of the first live run are in [`../2026-12-08-e2e/`](../2026-12-08-e2e/README.md).

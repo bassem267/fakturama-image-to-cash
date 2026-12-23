@@ -71,6 +71,15 @@ class Header:
 
 
 @dataclass(frozen=True)
+class InvoiceHeader:
+    """5.1: what the Invoice editor shows of the header fields it copies from the Order."""
+    cust_ref: str
+    order_date: date | None   # the Invoice's own Order Date field (its Date is the Invoice Date)
+    price_mode: str           # "Net" | "Gross"
+    vat: str                  # "With VAT"
+
+
+@dataclass(frozen=True)
 class PaymentState:
     method: str | None
     paid: bool
@@ -124,6 +133,8 @@ class Driver(Protocol):
     and Cancel was clicked. Several exact rows → ManualReview."""
     def set_line(self, sku: str, quantity: Decimal, unit_net: Decimal, discount_pct: Decimal) -> None: ...
     def totals(self) -> dict[str, str]: ...  # {"VAT": "€108.30", "Total": "€678.30"} as shown
-    # Invoice payment
+    # the linked Invoice (in front): the copied header (5.1); its addresses, lines and totals are
+    # read with selected_contact(), lines() and totals(), as on the Order
+    def invoice_header(self) -> InvoiceHeader: ...
     def payment(self) -> PaymentState: ...
     def set_payment(self, method: str, paid: bool, paid_on: date | None, value: Decimal | None) -> None: ...

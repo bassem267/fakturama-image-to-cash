@@ -75,7 +75,7 @@ Each step is "ensure X": check whether X already holds, act only if it doesn't, 
 | Products, one per line | Product icon, exact SKU. Otherwise check or create the VAT (name, value, code S), then New product with gross = net x (1 + VAT/100), rounded to 2 places; save; reselect (3.1-3.12) | The added line's SKU is the one asked for |
 | Line | Qty, U.Price, VAT, Discount (3.13-3.16) | Line price = qty x unit x (1 - disc) |
 | Save Order | Totals equal the source; save once; Data › Documents shows one Order row (4.1-4.5) | One Order row with this Cust.Ref. and the source total |
-| Invoice | Follow-up Invoice from the saved Order, not the toolbar. If PAID, set paid, the date and the full total; save (4.6-5.4) | One Invoice row with the source total and paid state, and still one Order row |
+| Invoice | Follow-up Invoice from the saved Order, not the toolbar. Confirm what it copied: Cust.Ref., Order Date, price mode, VAT, both addresses, lines and totals. If PAID, set paid, the date and the full total; save (4.6-5.4) | The copied fields equal the source; one Invoice row with the source total and paid state, and still one Order row |
 
 **Exact matches are code, not judgement.** The Debtor match compares Company, First Name, Name, ZIP and City as extracted. Addresses are compared ignoring case and repeated spaces. Codes read by OCR get one tolerance: O/0 and I/1 swaps, typographic dashes and stray spaces. For a SKU it applies only when no other known SKU could match the same way; if two could, the run stops (D-027).
 

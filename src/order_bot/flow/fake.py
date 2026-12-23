@@ -12,7 +12,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
-from order_bot.flow.driver import ContactRow, DocRow, Editor, Header, LineRow, PaymentState, ProductRow, VatRow
+from order_bot.flow.driver import (ContactRow, DocRow, Editor, Header, InvoiceHeader, LineRow, PaymentState,
+                                   ProductRow, VatRow)
 from order_bot.models import Debtor, LineItem, money
 
 
@@ -242,6 +243,14 @@ class FakeFakturama:
         return {"VAT": f"{self.symbol}{vat:,.2f}", "Total": f"{self.symbol}{gross:,.2f}"}
 
     # --- payment -------------------------------------------------------------------------------
+    def invoice_header(self) -> InvoiceHeader:
+        e = self._need_editor()
+        if e["kind"] != "Invoice":
+            raise RuntimeError("no Invoice in front")
+        self._called("invoice_header")
+        # a follow-up Invoice keeps the Order's date in its Order Date field
+        return InvoiceHeader(e["cust_ref"], e["date"], e["price_mode"], e.get("vat", "With VAT"))
+
     def payment(self) -> PaymentState:
         e = self._need_editor()
         return PaymentState(e["method"], e["paid"], e["paid_on"], e["pay_value"])
