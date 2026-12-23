@@ -68,3 +68,11 @@ def test_dialogs_fakturama_raises_by_itself_are_not_expected_at_rest():
     for key in ("dialog.save_parts", "dialog.information"):
         assert LOCATORS[key].screen == "prompt", key
     assert [k for k, loc in LOCATORS.items() if loc.screen == "main" and loc.control == "WindowControl"] == []
+
+
+def test_buttons_of_a_tab_folder_are_not_looked_up_from_the_main_window():
+    """Every tab folder has its own Maximize, and Restore exists only while one is maximised, so
+    doctor, which resolves from the main window, must not expect exactly one of each."""
+    for key in ("folder.maximize", "folder.restore"):
+        assert LOCATORS[key].screen == "editor_folder", key
+    assert "editor.total_gross" not in LOCATORS  # shown only in Gross price mode, and nothing used it

@@ -152,6 +152,29 @@ def main_window(timeout: float = 15.0) -> Node:
     return find_window(f"{MAIN_WINDOW_MARK} - ", timeout)
 
 
+def bring_to_front(win: Node, timeout: float = 3.0) -> bool:
+    """Make Fakturama the window in front, once, before the preflight: a run started from a terminal
+    leaves the terminal in front. Windows only lets a process take the foreground right after input,
+    hence the Alt tap. After this the bot never takes focus again: the guard only checks it."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    handle = win.NativeWindowHandle
+    if user32.GetForegroundWindow() == handle:
+        return True
+    user32.keybd_event(0x12, 0, 0, 0)  # Alt down
+    user32.keybd_event(0x12, 0, 2, 0)  # Alt up
+    if user32.IsIconic(handle):
+        user32.ShowWindow(handle, 9)   # SW_RESTORE
+    user32.SetForegroundWindow(handle)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if user32.GetForegroundWindow() == handle:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def invoke(node: Node) -> None:
     pattern = node.GetPattern(_auto().PatternId.InvokePattern)
     if not pattern:

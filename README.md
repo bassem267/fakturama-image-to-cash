@@ -32,7 +32,7 @@ python -m order_bot doctor                                           # is Faktur
 $env:FAKTURAMA_DATA = "<Fakturama's data folder>"                   # what --backup copies
 python -m order_bot run samples\00-sample-order-image.png --backup   # full flow, data folder copied first
 ```
-Don't use the PC during a live run: the guard stops it if another window comes to the front.
+You can start it from a terminal: the bot brings Fakturama to the front itself, once. After that, don't use the PC during a live run: the guard stops it if another window comes to the front.
 
 Windows OCR needs an OCR language (English usually is installed; check with `Get-WindowsCapability -Online -Name Language.OCR*`).
 
@@ -53,8 +53,9 @@ Live on Fakturama 2.2.1, in EUR. Each folder has a screenshot per step that acte
 | The same image again | 10 steps already satisfied, 3 read-only checks, nothing written | same folder, `rerun/` |
 | 15-line order, grid has to scroll | 38 steps done, 1 already satisfied. Order PO000002 and Invoice INV000002, €5,634.65 | [`long-order/`](docs/evidence/long-order/README.md) |
 | The 15-line image again | 36 steps already satisfied, 3 read-only checks, nothing written | same folder, `rerun/` |
+| Sample order again on 23 Dec, after the review fixes | 13 of 13 steps on a clean database with `--backup`; the second run wrote nothing; `doctor` passes idle and with an Order open | [`2026-12-23-recheck/`](docs/evidence/2026-12-23-recheck/README.md) |
 
-Unit tests: 190 pass; the 3 live tests are opt-in ([`docs/testing.md`](docs/testing.md)).
+Unit tests: 191 pass; the 3 live tests are opt-in ([`docs/testing.md`](docs/testing.md)).
 
 The sample run, annotated (the numbers are the brief's steps):
 
@@ -75,6 +76,7 @@ The brief's timebox is 90 minutes for the design doc and 5 hours for the impleme
 |---|---|---|
 | 8 Dec, about 15:00 to 21:20: the timebox | The design doc, then the bot up to the full flow running live on the sample order (the 18:41 commit), the evidence of that run, the brief's click path, and the 15-line test order | The first 10 commits, up to the tag `timebox` |
 | 9 Dec: after the timebox | The 15-line order proven live, the demo video, the decision record and code walkthrough, and a review of my own work: fixes, a re-edited video, and every claim in the docs checked against the code | The commits after the tag |
+| 23 Dec: before the interview | The review fixes run on the live app. That showed `doctor` raising three false alarms with an Order open, which is fixed, and the bot now brings Fakturama to the front itself | The last commits |
 
 To see the state at the end of the timebox, run `git checkout timebox`. Its README has the "What's left" list as it stood then.
 
@@ -85,8 +87,8 @@ To see the state at the end of the timebox, run `git checkout timebox`. Its READ
 - Tested on one machine (Windows 11, 200 % scaling, English UI). Other scalings and languages need a `doctor` pass and probably new header names.
 - `doctor` checks the order editor, selector and main-window locators. The master-data editors' locators were checked in the live runs only, because opening an editor just to check would leave an unsaved tab.
 - The Invoice is created from the Order's follow-up button, which is what links the two. The final check confirms both rows in Data › Documents; it doesn't read the link itself back from the live app.
+- The fields the follow-up Invoice copies from the Order (the brief's 5.1) aren't compared one by one. The final check confirms the Invoice's total and paid state.
 - A contact name with more than two parts stops for manual review after the Debtor is saved: Fakturama's address box shows first and last name as one string, so the split can't be confirmed.
-- The recorded live runs predate the last fixes (the `doctor` locator screens, the `--backup` check, the tolerant Cust.Ref. match, error handling for unreadable input). Those are unit-tested and haven't been run live yet.
 
 ## If I had 3 more hours
 In order of value:

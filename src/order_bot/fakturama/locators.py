@@ -18,6 +18,8 @@ says which entries no longer resolve. Strategies are the locator tiers of design
   order_editor  a document editor (New Order / Order / Invoice) is the active tab
   select_dialog the "Select ..." contact or product dialog is open
   prompt        a dialog Fakturama raises by itself (Save Parts, Information); never there at rest
+  editor_folder a button of one tab folder (Maximize, Restore): every folder has its own, so the driver
+                looks inside the active editor's folder, and Restore exists only while it is maximised
   view          a Data list view (Documents, terms of payment, VATs, Products) is open
   contact_editor / payment_editor / vat_editor / product_editor   that master-data editor is open
 doctor checks main, order_editor and select_dialog; the editor and view entries were checked in the
@@ -33,7 +35,7 @@ from typing import Literal
 from order_bot.fakturama import locator as L
 
 Strategy = Literal["name", "label", "image_after_label", "grid", "window", "after", "toolbar", "nth_after_label"]
-Screen = Literal["main", "order_editor", "invoice_editor", "select_dialog", "prompt", "view",
+Screen = Literal["main", "order_editor", "editor_folder", "invoice_editor", "select_dialog", "prompt", "view",
                  "contact_editor", "payment_editor", "vat_editor", "product_editor"]
 
 
@@ -76,7 +78,6 @@ LOCATORS: dict[str, Loc] = {
     "editor.follow_up_invoice": Loc("name", "ButtonControl", "Invoice", screen="order_editor",
                                     note="follow-up document, next to the VAT combo"),
     # document editor: totals
-    "editor.total_gross": Loc("name", "EditControl", "Total Gross", screen="order_editor"),
     "editor.vat_total": Loc("name", "EditControl", "VAT", screen="order_editor"),
     "editor.total": Loc("name", "EditControl", "Total", screen="order_editor"),
     # invoice editor: payment (5.2-5.3)
@@ -99,9 +100,10 @@ LOCATORS: dict[str, Loc] = {
     "dialog.information": Loc("name", "WindowControl", "Information", screen="prompt",
                               note="'<customer> has already ordered n times': closed with its OK (D-023)"),
     # editor folder (the tab folder of the active editor)
-    "folder.maximize": Loc("name", "ButtonControl", "Maximize", screen="order_editor",
+    "folder.maximize": Loc("name", "ButtonControl", "Maximize", screen="editor_folder",
                            note="maximised, the Items grid shows ~12 lines instead of 1.5 (D-021)"),
-    "folder.restore": Loc("name", "ButtonControl", "Restore", screen="order_editor"),
+    "folder.restore": Loc("name", "ButtonControl", "Restore", screen="editor_folder",
+                          note="only there while the folder is maximised"),
     # left panel › Data, and the list views it opens (the view's pane is named like the entry)
     "nav.documents": Loc("name", "TextControl", "Documents"),
     "nav.new_contact": Loc("name", "TextControl", "New Contact", note="left New panel (2.5)"),

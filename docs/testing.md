@@ -23,7 +23,7 @@ The bot writes real documents. Never leave test documents in a data folder someo
 2. **Prepare** the database:
    - *clean*: a fresh data folder (Fakturama's first-start dialog, `docs/setup-windows.md` §3), currency set to EUR. Set `ORDER_BOT_E2E_DATABASE=clean`.
    - *pre-populated*: the clean folder after one successful run, so the Debtor, products, VAT and payment method exist. Set `ORDER_BOT_E2E_DATABASE=prepopulated`.
-3. Start Fakturama, open it in front, nothing else on top, then `python -m order_bot run samples\00-sample-order-image.png`. Don't touch the mouse or keyboard while it runs: the guard stops the run if another window comes to the front (Alt+Tab included). Run it a second time on the same database: nothing may be written. Only three steps run again, and they only read (reopening the saved Order, the totals check, the final check); every other step must report `already_satisfied`.
+3. Start Fakturama, then `python -m order_bot run samples\00-sample-order-image.png`. The bot brings it to the front itself. Don't touch the mouse or keyboard while it runs: the guard stops the run if another window comes to the front (Alt+Tab included). Run it a second time on the same database: nothing may be written. Only three steps run again, and they only read (reopening the saved Order, the totals check, the final check); every other step must report `already_satisfied`.
 4. **Check** by hand in Data › Documents: one Order and one Invoice with Cust.Ref. `WEB-2026-0714-A17`, total 678.30, the Invoice paid on 2026-07-18.
 5. **Restore**: close Fakturama, delete the data folder, copy the backup back to its place.
 

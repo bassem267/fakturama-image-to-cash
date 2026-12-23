@@ -4,7 +4,8 @@ Checks, each OK / WARN / FAIL with a fix:
   fakturama_running   the main window exists
   version             the installed Fakturama is 2.2.1 (the version the locators were built on), read from
                       the version of its com.sebulli.fakturama.rcp plugin next to Fakturama.exe
-  foreground          Fakturama is the window in front (the bot clicks and types into it)
+  foreground          Fakturama is the window in front (the bot clicks and types into it); it is
+                      brought to the front first, once
   no_dialog           no modal dialog is open
   dpi                 display scaling (informational: locators don't depend on it)
   currency            the totals show € (an order in EUR can't be checked against £ or $)
@@ -157,6 +158,7 @@ def run_checks(locators: bool = True) -> list[Check]:
     except L.NotFound:
         return [Check("fakturama_running", "FAIL", "Fakturama's main window is not open: start Fakturama 2.2.1")]
     checks.append(Check("fakturama_running", "OK", win.Name))
+    L.bring_to_front(win)  # started from a terminal, the terminal is in front
 
     path = _process_path(win.ProcessId)
     version = (_installed_version(path) or _file_version(path)) if path else None
